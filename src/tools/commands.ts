@@ -14,8 +14,9 @@ export interface Command {
 
 export const COMMANDS: readonly Command[] = [
   { name: "grep", args: "[pattern] [paths...]",
-    flags: ["--glob", "-g", "--context", "--limit", "--files", "-i", "--ignore-case", "-F", "--fixed", "-e", "--regexp"],
-    valueFlags: ["--glob", "-g", "--context", "--limit", "-e", "--regexp"],
+    flags: ["--glob", "-g", "--context", "-C", "-A", "-B", "--limit", "--files", "-i", "--ignore-case", "-F", "--fixed",
+      "-e", "--regexp", "-n"],
+    valueFlags: ["--glob", "-g", "--context", "-C", "-A", "-B", "--limit", "-e", "--regexp"],
     note: "one pattern, positional or -e/--regexp; -F/--fixed searches literal text" },
   { name: "find", args: "<glob> [path]", flags: ["--limit"], valueFlags: ["--limit"] },
   { name: "read", args: "[file]", flags: ["--lines", "--symbol", "--limit"],

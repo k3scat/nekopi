@@ -149,7 +149,14 @@ async function dispatch(argv: string[], cwd: string,
   const { value, values, present, count } = flags(rest, command);
 
   if (command === "grep") {
-    const globs = values("glob", "-g"), context = count("context"), limit = count("limit");
+    const globs = values("glob", "-g"), limit = count("limit");
+    // ripgrep habits: -n is already the output format, and -A/-B/-C widen to symmetric context.
+    const around = ["-C", "-A", "-B"].flatMap(short => values("", short)).map(text => {
+      const lines = Number(text);
+      if (!Number.isSafeInteger(lines) || lines < 0) throw new Error("grep: -A, -B and -C take a whole number");
+      return lines;
+    });
+    const context = around.length ? Math.max(count("context") ?? 0, ...around) : count("context");
     const files = present("files"), ignoreCase = present("i", "ignore-case");
     const fixed = present("F", "fixed");
     const patterns = values("regexp", "-e");

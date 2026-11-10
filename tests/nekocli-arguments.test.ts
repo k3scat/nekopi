@@ -31,6 +31,17 @@ test("grep rejects unknown options, missing values and multiple patterns before 
   await expect(runNekocli(["grep", "-e", "x", "--regexp", "y"], root)).rejects.toThrow("one pattern");
 });
 
+test("grep accepts ripgrep's -n and maps -A, -B and -C to context", async () => {
+  const root = await workspace.make({ "a.ts": "one\ntwo\nthree\nfour\nfive\n" });
+  expect((await runNekocli(["grep", "-n", "three"], root)).text).toContain("3: three");
+  const after = (await runNekocli(["grep", "-A", "1", "three"], root)).text;
+  expect(after).toContain("two");
+  expect(after).toContain("four");
+  expect(after).not.toContain("five");
+  expect((await runNekocli(["grep", "-C", "2", "three"], root)).text).toContain("five");
+  await expect(runNekocli(["grep", "-B", "x", "three"], root)).rejects.toThrow("whole number");
+});
+
 test("end of options preserves literal dash-prefixed paths across source commands", async () => {
   const root = await workspace.make({ "--files": "--frozen\n", "-odd.ts": "export const value = 1;\n" });
   expect((await runNekocli(["grep", "-e", "--frozen", "--", "--files"], root)).text).toContain("1: --frozen");
