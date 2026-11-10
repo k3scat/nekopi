@@ -80,9 +80,9 @@ test("the baseline records nekopi's own share, not Pi's", async () => {
       budget.systemPrompt.sections.reduce((sum, section) => sum + section.nekopi, 0));
     expect(budget.total).toBe(budget.systemPrompt.total + budget.tools.total);
   }
-  // nekopi replaces Pi's own documentation section with one line, so its signed
-  // share of the system prompt comes out negative.
-  expect(baseline.shapes.default.systemPrompt.nekopi).toBeLessThan(0);
+  // The CLI section can outweigh the prompt text it replaces; the saving is the
+  // tool schemas that are no longer sent.
+  expect(baseline.shapes.default.total).toBeLessThan(baseline.shapes.pi.total);
 });
 
 /**
