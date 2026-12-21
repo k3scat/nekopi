@@ -1,40 +1,46 @@
 {
   "version": "0.1.0",
-  "piVersion": "1.3.0",
+  "piVersion": "1.10.0",
   "tokenizerEncoding": "o200k_base",
   "shapes": {
     "pi": {
       "version": "0.1.0",
-      "piVersion": "1.3.0",
+      "piVersion": "1.10.0",
       "shape": "pi",
       "systemPrompt": {
-        "total": 559,
-        "pi": 559,
+        "total": 486,
+        "pi": 486,
         "nekopi": 0,
         "sections": [
           {
             "name": "docs",
-            "pi": 262,
+            "pi": 234,
             "nekopi": 0,
-            "total": 262
+            "total": 234
           },
           {
             "name": "rules",
-            "pi": 178,
+            "pi": 124,
             "nekopi": 0,
-            "total": 178
+            "total": 124
           },
           {
             "name": "tools",
-            "pi": 77,
+            "pi": 63,
             "nekopi": 0,
-            "total": 77
+            "total": 63
+          },
+          {
+            "name": "model",
+            "pi": 30,
+            "nekopi": 0,
+            "total": 30
           },
           {
             "name": "preamble",
-            "pi": 33,
+            "pi": 26,
             "nekopi": 0,
-            "total": 33
+            "total": 26
           },
           {
             "name": "cwd",
@@ -53,7 +59,7 @@
             "description": 62,
             "parameters": 168,
             "parameterDescriptions": 94,
-            "guidance": 99,
+            "guidance": 47,
             "total": 230
           },
           {
@@ -82,28 +88,34 @@
           }
         ]
       },
-      "total": 1110
+      "total": 1037
     },
     "default": {
       "version": "0.1.0",
-      "piVersion": "1.3.0",
+      "piVersion": "1.10.0",
       "shape": "default",
       "systemPrompt": {
-        "total": 507,
-        "pi": 559,
-        "nekopi": -52,
+        "total": 513,
+        "pi": 486,
+        "nekopi": 27,
         "sections": [
           {
             "name": "nekocli",
             "pi": 0,
-            "nekopi": 287,
-            "total": 287
+            "nekopi": 284,
+            "total": 284
+          },
+          {
+            "name": "model",
+            "pi": 30,
+            "nekopi": 0,
+            "total": 30
           },
           {
             "name": "preamble",
-            "pi": 33,
+            "pi": 26,
             "nekopi": 0,
-            "total": 33
+            "total": 26
           },
           {
             "name": "cwd",
@@ -112,21 +124,21 @@
             "total": 9
           },
           {
-            "name": "tools",
-            "pi": 77,
-            "nekopi": -36,
-            "total": 41
-          },
-          {
             "name": "rules",
-            "pi": 178,
-            "nekopi": -80,
+            "pi": 124,
+            "nekopi": -26,
             "total": 98
           },
           {
+            "name": "tools",
+            "pi": 63,
+            "nekopi": -36,
+            "total": 27
+          },
+          {
             "name": "docs",
-            "pi": 262,
-            "nekopi": -223,
+            "pi": 234,
+            "nekopi": -195,
             "total": 39
           }
         ]
@@ -145,7 +157,7 @@
           }
         ]
       },
-      "total": 608
+      "total": 614
     }
   }
 }

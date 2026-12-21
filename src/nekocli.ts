@@ -3,9 +3,6 @@ import { constants } from "node:fs";
 import { access, writeFile, mkdir, readFile, realpath, stat, lstat, open } from "node:fs/promises";
 import { dirname, isAbsolute, relative, resolve } from "node:path";
 import { COMMANDS, COMMAND_NAMES, usage } from "./tools/commands.ts";
-import { askMarker, MAX_ASK_BYTES } from "./tools/bash/ask-bridge.ts";
-import { MAX_QUERY_BYTES } from "./tools/web.ts";
-import { IMAGE_HELP, MAX_INPUTS, MAX_PROMPT_BYTES } from "./tools/image.ts";
 import { applyPatch } from "./tools/patch.ts";
 import { findFiles } from "./tools/find/core.ts";
 import { search, SEARCH_PATH_LIMIT } from "./tools/search/core.ts";
@@ -29,8 +26,7 @@ function flags(argv: string[], command: string) {
   const definition = COMMANDS.find(one => one.name === command);
   const options: Array<{ flag: string; value?: string }> = [];
 
-  // Web takes unparsed query text, not command options.
-  if (definition && command !== "web") {
+  if (definition) {
     let kept = 0;
     for (let index = 0; index < argv.length; index++) {
       const argument = argv[index]!;
@@ -149,7 +145,14 @@ async function dispatch(argv: string[], cwd: string,
   const { value, values, present, count } = flags(rest, command);
 
   if (command === "grep") {
-    const globs = values("glob", "-g"), context = count("context"), limit = count("limit");
+    const globs = values("glob", "-g"), limit = count("limit");
+    // ripgrep habits: -n is already the output format, and -A/-B/-C widen to symmetric context.
+    const around = ["-C", "-A", "-B"].flatMap(short => values("", short)).map(text => {
+      const lines = Number(text);
+      if (!Number.isSafeInteger(lines) || lines < 0) throw new Error("grep: -A, -B and -C take a whole number");
+      return lines;
+    });
+    const context = around.length ? Math.max(count("context") ?? 0, ...around) : count("context");
     const files = present("files"), ignoreCase = present("i", "ignore-case");
     const fixed = present("F", "fixed");
     const patterns = values("regexp", "-e");
@@ -339,51 +342,6 @@ async function dispatch(argv: string[], cwd: string,
     try { await handle.writeFile(contents, "utf8"); }
     finally { await handle.close(); }
     return { text: `Wrote ${relative(root, target)} (${Buffer.byteLength(contents)} bytes)` };
-  }
-
-  if (command === "web") {
-    // Joined rather than taken as one positional, so an unquoted question works.
-    const query = rest.join(" ").trim();
-    if (!query) throw new Error("web needs a query. nekocli --help");
-    if (Buffer.byteLength(query) > MAX_QUERY_BYTES) {
-      throw new Error(`web query exceeds ${MAX_QUERY_BYTES} bytes. Ask one question.`);
-    }
-    const marker = askMarker("web", query);
-    // The session answers the marker. Without one the tool is off, which is a
-    // configuration fact rather than a failure of the query.
-    if (!marker) return { text: "web search is off. Set web.enabled in nekopi.json and /reload.", failed: true };
-    return { text: marker };
-  }
-
-  if (command === "image") {
-    if (present("help", "h")) return { text: IMAGE_HELP };
-    const status = value("status"), cancel = value("cancel");
-    if (status !== undefined || cancel !== undefined) {
-      if (status !== undefined && cancel !== undefined) throw new Error("image: use --status or --cancel, not both.");
-      if (present("out", "from")) throw new Error("image: --status and --cancel do not accept --out or --from.");
-      positionals("image", rest, 0);
-      const id = (status ?? cancel)!;
-      if (!/^image-[\w-]{1,80}$/u.test(id)) throw new Error("image: invalid job ID.");
-      const marker = askMarker("image", JSON.stringify({ action: status !== undefined ? "status" : "cancel", id }));
-      return marker ? { text: marker }
-        : { text: "image is off. Set image.enabled in nekopi.json and /reload.", failed: true };
-    }
-    const out = value("out"), from = values("from");
-
-    const prompt = rest.join(" ").trim();
-    if (!prompt) throw new Error("image needs a prompt. nekocli --help");
-    if (Buffer.byteLength(prompt) > MAX_PROMPT_BYTES) {
-      throw new Error(`image prompt exceeds ${MAX_PROMPT_BYTES} bytes.`);
-    }
-    if (!out) throw new Error("image needs --out PATH, which must be a new file inside the workspace.");
-    if (from.length > MAX_INPUTS) throw new Error(`image --from accepts up to ${MAX_INPUTS} input images.`);
-    const request = JSON.stringify({ prompt, out, ...(from.length ? { from } : {}) });
-    if (Buffer.byteLength(request) > MAX_ASK_BYTES) {
-      throw new Error(`image request exceeds ${MAX_ASK_BYTES} bytes. Use shorter paths or a shorter prompt.`);
-    }
-    const marker = askMarker("image", request);
-    if (!marker) return { text: "image is off. Set image.enabled in nekopi.json and /reload.", failed: true };
-    return { text: marker };
   }
 
   throw new Error(`unknown command ${JSON.stringify(command)}. Commands: ${COMMAND_NAMES.join(", ")}`);

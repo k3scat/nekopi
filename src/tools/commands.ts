@@ -14,8 +14,9 @@ export interface Command {
 
 export const COMMANDS: readonly Command[] = [
   { name: "grep", args: "[pattern] [paths...]",
-    flags: ["--glob", "-g", "--context", "--limit", "--files", "-i", "--ignore-case", "-F", "--fixed", "-e", "--regexp"],
-    valueFlags: ["--glob", "-g", "--context", "--limit", "-e", "--regexp"],
+    flags: ["--glob", "-g", "--context", "-C", "-A", "-B", "--limit", "--files", "-i", "--ignore-case", "-F", "--fixed",
+      "-e", "--regexp", "-n"],
+    valueFlags: ["--glob", "-g", "--context", "-C", "-A", "-B", "--limit", "-e", "--regexp"],
     note: "one pattern, positional or -e/--regexp; -F/--fixed searches literal text" },
   { name: "find", args: "<glob> [path]", flags: ["--limit"], valueFlags: ["--limit"] },
   { name: "read", args: "[file]", flags: ["--lines", "--symbol", "--limit"],
@@ -25,10 +26,6 @@ export const COMMANDS: readonly Command[] = [
     note: "unified diff on stdin; several files in one call; \"@@ 246\" pins a hunk to a line" },
   { name: "edit", args: "<file>", note: "[{\"oldText\": \"...\", \"newText\": \"...\"}] on stdin" },
   { name: "write", args: "<file>", note: "contents on stdin" },
-  { name: "web", args: "<query>", note: "one web search; needs web.enabled" },
-  { name: "image", args: "<prompt>", flags: ["--out", "--from", "--status", "--cancel", "--help", "-h"],
-    valueFlags: ["--out", "--from", "--status", "--cancel"],
-    note: "start a background job to --out; --help for usage and prompting; needs image.enabled" },
 ];
 
 export const COMMAND_NAMES: readonly string[] = COMMANDS.map(command => command.name);

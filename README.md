@@ -39,7 +39,7 @@ nekopi
 Install Git and `rg` separately. To run from source:
 
 Use Bun **1.2.18** to install and build, Node **22.19+** to launch, and an
-installed `rg` for search. The development dependencies pin Pi **1.3.0**.
+installed `rg` for search. The development dependencies pin Pi **1.10.0**.
 
 Maintainers can run the pinned Pi directly with `sh scripts/pi-dev`. The checkout's
 `bin` directory does not replace an existing `pi` command.
@@ -116,11 +116,11 @@ and file limits.
 ## What's here
 
 - `nek grep`, `find`, `read`, `patch`, `edit`, `write`: source work through the shell.
-- Optional web search: a direct answer with sources.
-- Optional image generation: a background job, then a completion message.
-- `/nekopi config|stats|lsp|prompt`: inspect the session, not another control panel.
+- `nekopi dashboard`: a local page of tokens, cache hits, cost, tool calls, errors
+  and throughput for every Pi session, read from Pi's own session files.
+- `/nekopi config|lsp|prompt`: inspect the session, not another control panel.
 
-Web, images and local telemetry are off by default. Language servers are only
+Language servers are only
 used by optional diagnostics in native-tool mode; ordinary `nek` source work
 does not need one. Other extensions can still add tools.
 
@@ -135,7 +135,7 @@ permissions. Workspace path checks on specific commands do not change that.
 - [CLI performance](docs/performance.md): profiling, measured results and remaining costs.
 - [Releases](docs/releases.md) — CI, versioning, npm publishing, and maintainer setup.
 
-`nek --help` is the command index. `nek image --help` has the longer image guide.
+`nek --help` is the command index.
 `bun run budget` measures prompt overhead; it does not measure coding ability.
 
 MIT licensed. Built on Pi, not a fork of it.

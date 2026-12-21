@@ -55,7 +55,6 @@ export async function runSmoke(args) {
     assert.equal(configuration.config.nekocli.enabled, true);
     assert.equal(configuration.config.languageServers.enabled, true);
     assert.equal(configuration.config.diagnostics.enabled, false);
-    assert.equal(configuration.config.telemetry.enabled, false);
     assert.equal(configuration.sources.user.path, path.join(agentDir, "nekopi.json"));
     assert.equal(configuration.sources.project.status, "untrusted");
     const help = await run(["--help"]);

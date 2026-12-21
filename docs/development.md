@@ -27,6 +27,18 @@ run the whole gate before calling a change done.
 are allowed because source rendering and terminal-output handling need them.
 See [Releases](releases.md) for commit conventions and publishing setup.
 
+To work on the dashboard UI with hot reload, run the server and Next's dev server
+side by side; the dev server proxies `/api` to port 4747
+(`NEKOPI_DASHBOARD_API` overrides it):
+
+```sh
+node bin/nekopi.mjs dashboard
+bunx next dev dashboard --port 3000
+```
+
+The UI ships as a static export: no Next.js runtime, no server-side rendering,
+nothing added to the package's runtime dependencies.
+
 ## Code map
 
 | Location | Responsibility |
@@ -43,10 +55,9 @@ See [Releases](releases.md) for commit conventions and publishing setup.
 | [read/](../src/tools/read/), [syntax/](../src/tools/syntax/) | Snapshots, symbols, ranges and grammar support |
 | [edit/](../src/tools/edit/) | Match recovery and optional native-tool diagnostics |
 | [bash/](../src/tools/bash/) | Built-in Bash feedback and session bridges |
-| [hosted.ts](../src/tools/hosted.ts), [web.ts](../src/tools/web.ts), [image.ts](../src/tools/image.ts) | Hosted request routing and response handling |
-| [image-jobs.ts](../src/tools/image-jobs.ts) | Session-owned background jobs and cancellation |
 | [lsp/](../src/tools/lsp/), [typescript/](../src/tools/typescript/) | Language-server and project-compiler clients |
-| [telemetry.ts](../src/telemetry.ts), [stats.ts](../src/stats.ts), [adoption.ts](../src/adoption.ts) | Local metadata and reports |
+| [dashboard-server.ts](../src/dashboard-server.ts), [dashboard/](../src/dashboard/) | `nekopi dashboard`: session parsing, aggregation and the local HTTP server |
+| [dashboard/](../dashboard/) | Dashboard UI: Next.js, Tailwind and shadcn/ui (`components/ui`, vendored from the registry), a static export copied into `dist/dashboard` by the build |
 
 Text uses ripgrep. Syntax uses tree-sitter without a server. Optional diagnostics
 use an installed language server or project TypeScript compiler. Missing grammars
@@ -83,9 +94,7 @@ tool definitions with `o200k_base`. Absolute paths are normalized. The resulting
 model. Inspect the output instead of copying token totals into several guides.
 
 [budget.test.ts](../tests/budget.test.ts) checks growth tolerance and the tool set.
-Save a new baseline deliberately when the surface changes. Optional hosted-tool
-instructions are only loaded when enabled; the default baseline does not include
-them. A smaller prompt is a measurement, not a task-success result.
+Save a new baseline deliberately when the surface changes. A smaller prompt is a measurement, not a task-success result.
 
 ## Extension lifecycle
 
@@ -96,19 +105,9 @@ The plain-Pi package entry does not install the standalone branding extension.
 
 Bash result hooks compose. Preserve `structuredContent` when returning visible
 content, so later hooks retain the complete output and exit status. Image reads
-attach blocks through the image bridge; hosted requests use signed session-bound
-markers. Each fresh request has a nonce so repeated queries are not replayed markers.
+attach blocks through the image bridge, using signed session-bound markers.
 
-Web returns directly. Images return job IDs and finish through
-`pi.sendMessage(..., { triggerTurn: true, deliverAs: "followUp" })`. Job records
-contain no persisted credentials. Keep concurrency/history bounded, make status
-read-only, and do not let a cancelled or closed job publish a late result.
-Credentials stay inside the session; this is routing hygiene, not a sandbox.
-
-On `session_shutdown`, abort jobs, close telemetry, remove image sidecars and
-dispose server/parser resources. SDK hosts must emit shutdown before disposing
-the session. Reload and session replacement must not deliver results into the
-next session. Image files already written remain on disk.
+On `session_shutdown`, remove image sidecars and dispose server/parser resources. SDK hosts must emit shutdown before disposing the session.
 
 ## Language support
 

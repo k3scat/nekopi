@@ -10,7 +10,7 @@ Pi owns models, credentials, sessions, themes and keybindings. Use its `/login`,
 `PI_CODING_AGENT_DIR` changes the agent directory. Files are strict JSON, limited
 to 64 KiB. Unknown keys and invalid values are rejected. Sections merge by field;
 a supplied `languageServers.servers` map replaces the lower-precedence map.
-Use `/reload` after changing settings. Reload cancels unfinished image jobs.
+Use `/reload` after changing settings.
 
 ## Settings
 
@@ -20,33 +20,15 @@ Use `/reload` after changing settings. Reload cancels unfinished image jobs.
 | `languageServers.enabled` | `true` | Allow an installed language server or project compiler to start when needed |
 | `languageServers.servers` | — | Server recipe overrides; see below |
 | `diagnostics.enabled` | `false` | Before/after file diagnostics on native edit and write tools in trusted projects |
-| `web.enabled` | `false` | Enable `nek web` using supported chat credentials or a separate Codex login |
-| `web.timeoutSeconds` | `300` | Total HTTP request limit for each web search, in seconds |
-| `image.enabled` | `false` | Enable background `nek image` jobs using a Codex subscription login |
-| `image.timeoutSeconds` | `180` | Total HTTP request limit for each image generation or edit, in seconds |
-| `telemetry.enabled` | `false` | Write local metadata logs for cross-run statistics |
 
-Missing values keep their defaults. For example:
-
-```json
-{
-  "web": { "enabled": true, "timeoutSeconds": 300 },
-  "image": { "enabled": true, "timeoutSeconds": 600 }
-}
-```
-
-Both timeout settings accept integers from 1 to 2147483 seconds (the runtime timer
-limit). They start when the HTTP request begins, after credential resolution and
-local preparation, and include reading the full response body. Incoming stream
-data does not reset them. Bash's `timeout` does not extend these limits. A timed-out
-image job becomes `failed`, remains queryable with `nek image --status ID`, and
-delivers a failure notification. Requests are not automatically retried. Raising
-a local limit cannot extend a provider or gateway deadline.
+Missing values keep their defaults. The former `web` and `image` sections are
+retired and rejected; web search and image generation moved to the standalone
+[`oai` CLI](https://github.com/Nya-Foundation/oai-cli), which the agent can run
+through Bash like any other installed command.
 
 `nekocli.enabled: false` keeps separate native source tools, with NekoPi's read
 and edit feedback. The same fallback is used when the `nek` launcher is missing.
-With no native Bash tool active, the hosted commands and their prompt blocks are
-not enabled. User tool overrides and explicit SDK tool selections take priority.
+User tool overrides and explicit SDK tool selections take priority.
 
 `diagnostics.enabled` only works in native-tool mode and also needs
 `languageServers.enabled`. In default shell mode it produces a notice, not a
@@ -78,38 +60,6 @@ loaded on the first request or prompt inspection and kept until `/reload`.
 Reload after editing, creating, or deleting a file. There is no file watcher,
 additional CLI command, or JSON setting. `/nekopi prompt` shows the persona in
 the existing prompt viewer; edits in that viewer are still discarded.
-
-## Web and image logins
-
-**Web prefers supported coding-model credentials.** OpenAI API keys and direct-use
-`openai` ChatGPT OAuth go to the OpenAI Responses API. Codex subscription tokens
-go to the Codex Responses endpoint. If the coding model has no supported hosted
-credential, web uses your separate `/login openai-codex` login with `gpt-6.1-sol`.
-Your custom coding model stays selected; gateway credentials and headers are not
-forwarded to OpenAI. No extra setting is needed. The search model and account
-must support web search; provider request failures are not retried with another
-login or model.
-
-**Images use `openai-codex`.** Run `/login openai-codex`. Images use that login
-regardless of the coding model; direct-use `openai` OAuth is not an image login.
-If you also code through `openai-codex`, one login can cover all three features,
-subject to model availability and account policy. Otherwise, keep your existing
-coding login and add Codex alongside it.
-
-Images currently use `gpt-image-2` through private Codex generation/edit endpoints.
-Those endpoints can change. There is no automatic paid-API fallback or model
-switch. Missing image auth is reported as a failed job with login guidance.
-
-Both features make additional provider requests. They can consume included or
-billed usage; NekoPi does not calculate their bill. Image completion can wake an
-idle agent for another coding-model turn. Do not treat the local usage counters
-as a complete receipt for hosted tools. The [image reference](tools.md#image)
-describes job lifetime and cancellation.
-
-Credentials are resolved inside the session, not exported by these commands to
-the agent's shell. A signed, session-bound request connects `nek` to the session.
-Fresh requests can repeat a query; replayed markers are ignored. Web text is
-untrusted retrieved content, not instructions.
 
 ## Language servers
 
@@ -162,9 +112,8 @@ sh scripts/install-servers.sh python go       # install these
 | `nekopi inspect` | Effective NekoPi settings, sources and field origins |
 | `nekopi inspect --trust-project` | Include project settings for this inspection; does not grant Pi trust |
 | `nekopi lsp` | Server detection and installation hints, without a provider login |
-| `nekopi adoption --days 7` | Tool counts from enabled telemetry logs |
+| `nekopi dashboard --open` | Local usage dashboard for every Pi session; see [Usage dashboard](#usage-dashboard) |
 | `/nekopi config` | Effective configuration in a session |
-| `/nekopi stats` | Current-session tool counts and provider-reported model usage |
 | `/nekopi lsp` | Server detection in the current workspace |
 | `/nekopi prompt` | The assembled system prompt |
 
@@ -172,28 +121,48 @@ sh scripts/install-servers.sh python go       # install these
 viewer; edits in that viewer are discarded. `doctor` returns nonzero for missing
 required parts, but does not test provider logins or make generation requests.
 
-Retired sections (`sourceTools`, `delegation`, `codeIntelligence`, `output`) are
-rejected with migration guidance. Use `languageServers` instead of
-`codeIntelligence`; the others have no current counterpart.
+Retired sections (`sourceTools`, `delegation`, `codeIntelligence`, `output`,
+`web`, `image`, `telemetry`) are rejected with migration guidance. Use
+`languageServers` instead of `codeIntelligence`, the
+[`oai` CLI](https://github.com/Nya-Foundation/oai-cli) instead of `web` and
+`image`, and `nekopi dashboard` instead of `telemetry`; the others have no
+current counterpart.
+
+## Usage dashboard
+
+```sh
+nekopi dashboard --open
+```
+
+Serves a page at `http://127.0.0.1:4747` with, per session: cost, requests,
+input/output/reasoning tokens, cache read and write, cache hit rate, output
+tokens per second, tool calls by tool, tool and request errors, and a
+per-request timeline. The overview groups the same figures by day, model and
+project. An open session refreshes every two seconds; Live pauses it.
+
+It reads Pi's session files, so it covers plain Pi sessions as well as NekoPi's,
+and there is nothing to enable: `<agent directory>/sessions/`, plus a custom
+directory from `PI_CODING_AGENT_SESSION_DIR` or Pi's `sessionDir` setting.
+`--dir DIR` reads other directories instead, `--agent-dir DIR` another agent
+directory, and `--port N` another port (`0` picks a free one). It writes nothing.
+
+Each file is parsed once and then only from the bytes appended since, and
+unchanged answers are a `304`, so leaving the page open costs little.
+
+Figures are Pi's. Cost is provider-billed where the provider reports it,
+otherwise Pi's catalog estimate, and zero for providers without prices. Some
+providers do not report cache writes, so zero can mean "not reported". Cache
+hit is cache read over all prompt tokens. Tokens per second is output over the
+whole request, including time to the first token. Usage outside requests, such
+as cache warming and compaction, counts toward cost and is listed separately.
+
+The server listens on 127.0.0.1 and refuses requests for any other host name.
+The page shows metrics and each session's first prompt as its title, never the
+conversation; session files themselves do contain it.
 
 ## Local data
 
-In-memory counters work with telemetry off. In default mode they count `bash`
-executions, not individual `nek` operations inside a shell command.
-
-With telemetry enabled, `<agent directory>/nekopi/telemetry/` gets a JSONL file
-per run. Records contain session/tool/model identifiers, timing, error flags,
-text byte counts and provider-reported model usage. NekoPi's telemetry excludes
-prompts, arguments, file contents, outputs and credentials. Pi's own sessions
-are separate and can contain conversation and tool content.
-
-Logs use private permissions, a 10 MiB run limit and a 128-record pending queue.
-Storage failure stops logging, not the agent. There is no automatic log deletion.
-Durations can overlap and output bytes exclude image data and later context
-repetition; neither is an elapsed-time or billing measure.
-
-Image job records are memory-only. Generated PNGs stay at the requested workspace
-paths. Reading an image uses a temporary sidecar consumed by the session; closing
+Reading an image uses a temporary sidecar consumed by the session; closing
 the session cleans up its image bridge. [Tool limits](tools.md#read) still apply.
 
 ## Appearance

@@ -22,7 +22,7 @@ test("completion rules reach the provider once across requests and reload while 
     fixture.setResponses([0, 1, 2].map(() => context => {
       const prompt = getCurrentSystemPrompt(context.messages);
       prompts.push(prompt);
-      expect(prompt).toContain("You are an expert coding assistant operating inside pi");
+      expect(prompt).toContain("You are a coding assistant running inside pi");
       expect(prompt).toContain("Preserve the host output format.");
       expect(prompt).toContain("Project contract: preserve the exported API.");
       expect(prompt).toContain("Use write only for new files or complete rewrites.");
@@ -91,7 +91,7 @@ test("SDK hosts can disable completion guidance without replacing Pi's default p
   try {
     fixture.setResponses([context => {
       const prompt = getCurrentSystemPrompt(context.messages);
-      expect(prompt).toContain("You are an expert coding assistant operating inside pi");
+      expect(prompt).toContain("You are a coding assistant running inside pi");
       for (const rule of COMPLETION_GUIDELINES) expect(prompt).not.toContain(rule);
       return fauxAssistantMessage("Default prompt retained.");
     }]);

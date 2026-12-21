@@ -123,7 +123,7 @@ test("project personas respect revocation, reload, deletion and empty overrides"
     await query("Global character.");
     await writeFile(project, "\n");
     await fixture.session.reload();
-    await query("You are an expert coding assistant");
+    await query("You are a coding assistant");
     expect(fixture.errors).toEqual([]);
   } finally { await fixture.cleanup(); }
 });
