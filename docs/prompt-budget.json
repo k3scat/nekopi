@@ -1,15 +1,15 @@
 {
   "version": "0.1.0",
-  "piVersion": "1.5.0",
+  "piVersion": "1.10.0",
   "tokenizerEncoding": "o200k_base",
   "shapes": {
     "pi": {
       "version": "0.1.0",
-      "piVersion": "1.5.0",
+      "piVersion": "1.10.0",
       "shape": "pi",
       "systemPrompt": {
-        "total": 456,
-        "pi": 456,
+        "total": 486,
+        "pi": 486,
         "nekopi": 0,
         "sections": [
           {
@@ -29,6 +29,12 @@
             "pi": 63,
             "nekopi": 0,
             "total": 63
+          },
+          {
+            "name": "model",
+            "pi": 30,
+            "nekopi": 0,
+            "total": 30
           },
           {
             "name": "preamble",
@@ -82,15 +88,15 @@
           }
         ]
       },
-      "total": 1007
+      "total": 1037
     },
     "default": {
       "version": "0.1.0",
-      "piVersion": "1.5.0",
+      "piVersion": "1.10.0",
       "shape": "default",
       "systemPrompt": {
-        "total": 483,
-        "pi": 456,
+        "total": 513,
+        "pi": 486,
         "nekopi": 27,
         "sections": [
           {
@@ -98,6 +104,12 @@
             "pi": 0,
             "nekopi": 284,
             "total": 284
+          },
+          {
+            "name": "model",
+            "pi": 30,
+            "nekopi": 0,
+            "total": 30
           },
           {
             "name": "preamble",
@@ -145,7 +157,7 @@
           }
         ]
       },
-      "total": 584
+      "total": 614
     }
   }
 }
