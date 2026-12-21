@@ -13,7 +13,7 @@ async function run(cwd: string, runtime: "node" | "bun" | "auto", args: string[]
   return new Promise<{ code: number | null; stdout: string; stderr: string }>((resolve, reject) => {
     const stdinFd = inputFile ? openSync(inputFile, "r") : undefined;
     const child = spawn(launcher, args, {
-      cwd, env: { ...process.env, NEKOPI_ASK_BRIDGE_KEY: "", NEKOPI_CLI_RUNTIME: runtime, ...env },
+      cwd, env: { ...process.env, NEKOPI_CLI_RUNTIME: runtime, ...env },
       stdio: [stdinFd ?? "pipe", "pipe", "pipe"],
     });
     if (stdinFd !== undefined) closeSync(stdinFd);
@@ -37,10 +37,6 @@ test("the pinned Bun CLI agrees with Node for every command", async () => {
   }));
   const cases: Array<{ args: string[]; input?: string }> = [
     { args: ["--help"] },
-    { args: ["image", "--help"] },
-    { args: ["image", "-h"] },
-    { args: ["image", "--status", "image-example"] },
-    { args: ["image", "--cancel", "image-example"] },
     { args: ["read", "src/sample.ts"] },
     { args: ["read", "src/sample.ts", "--lines", "1-2"] },
     { args: ["read", "src/sample.ts", "--lines", "1-2-3"] },

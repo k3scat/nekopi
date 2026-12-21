@@ -1,8 +1,5 @@
 import { readFile } from "node:fs/promises";
 import path from "node:path";
-import { DEFAULT_HOSTED_TIMEOUT_SECONDS } from "./tools/hosted.ts";
-
-const MAX_TIMEOUT_SECONDS = Math.floor(2_147_483_647 / 1000);
 
 /** A per-language server override, for a binary or options nekopi cannot guess. */
 interface ServerOverride {
@@ -18,8 +15,6 @@ interface NekopiConfig {
   languageServers: { enabled: boolean; servers?: Record<string, ServerOverride> };
   nekocli: { enabled: boolean };
   diagnostics: { enabled: boolean };
-  web: { enabled: boolean; timeoutSeconds: number };
-  image: { enabled: boolean; timeoutSeconds: number };
   telemetry: { enabled: boolean };
 }
 
@@ -29,9 +24,6 @@ const DEFAULT_CONFIG: Readonly<NekopiConfig> = {
   // Fall back to native tools if the CLI is disabled or unavailable.
   nekocli: { enabled: true },
   diagnostics: { enabled: false },
-  // Hosted tools are opt-in because they make additional provider requests.
-  web: { enabled: false, timeoutSeconds: DEFAULT_HOSTED_TIMEOUT_SECONDS.web },
-  image: { enabled: false, timeoutSeconds: DEFAULT_HOSTED_TIMEOUT_SECONDS.image },
   telemetry: { enabled: false },
 };
 
@@ -52,6 +44,8 @@ const retired: Record<string, string> = {
   delegation: "'delegation' is retired. Review workers moved to the nekopi-lab repository.",
   codeIntelligence: "'codeIntelligence' is retired. Use 'languageServers', which governs the semantic layer rather than a tool.",
   output: "'output' is retired. It bounded delegation previews, and delegation moved to the nekopi-lab repository.",
+  web: "'web' is retired. Web search moved to the standalone oai CLI (npm install -g @k3scat/oai-cli).",
+  image: "'image' is retired. Image generation moved to the standalone oai CLI (npm install -g @k3scat/oai-cli).",
 };
 
 function isObject(value: unknown): value is Record<string, unknown> {
@@ -109,13 +103,6 @@ function validateConfig(value: unknown, source: string): ConfigPatch {
         continue;
       }
       if (!Object.hasOwn(defaults, key)) throw new Error(`${source}: unknown setting '${section}.${key}'.`);
-      if ((section === "web" || section === "image") && key === "timeoutSeconds") {
-        if (typeof field !== "number" || !Number.isInteger(field) || field < 1 || field > MAX_TIMEOUT_SECONDS) {
-          throw new Error(`${source}: '${section}.${key}' must be an integer from 1 to ${MAX_TIMEOUT_SECONDS} seconds.`);
-        }
-        validated[key] = field;
-        continue;
-      }
       // Every remaining setting is a boolean switch.
       if (typeof field !== "boolean") throw new Error(`${source}: '${section}.${key}' must be boolean.`);
       validated[key] = field;

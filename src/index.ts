@@ -10,12 +10,9 @@ import { installerPath, lspDoctor, renderDoctor } from "./tools/lsp/doctor.ts";
 import { disposeSyntax } from "./tools/syntax/parser.ts";
 import { nativeBashFeedback } from "./tools/bash/feedback.ts";
 import { activateImageBridge, deactivateImageBridge, imageFeedback } from "./tools/bash/image-bridge.ts";
-import { activateAskBridge, deactivateAskBridge } from "./tools/bash/ask-bridge.ts";
-import { askFeedback } from "./tools/bash/ask-feedback.ts";
-import { ImageJobs, describeImageJob } from "./tools/image-jobs.ts";
 import { readPreviewFeedback } from "./tools/bash/read-preview.ts";
 import { exposeOnPath, launcher } from "./tools/launcher.ts";
-import { COMPLETION_GUIDELINES, IMAGE_GUIDANCE, NEKOCLI_GUIDANCE, PI_ENVIRONMENT_RULE, WEB_GUIDANCE, piDocsSection } from "./prompt.ts";
+import { COMPLETION_GUIDELINES, NEKOCLI_GUIDANCE, PI_ENVIRONMENT_RULE, piDocsSection } from "./prompt.ts";
 import { renderStats } from "./stats.ts";
 import { loadPersonas, personaMessages, previewPersona, type Personas } from "./persona.ts";
 
@@ -32,9 +29,6 @@ interface SessionState {
   configuredTools: string[];
   imageMarkers: Set<string>;
   imageBridgeActive: boolean;
-  askMarkers: Set<string>;
-  askBridgeActive: boolean;
-  imageJobs: ImageJobs;
   lsp?: SemanticLayer;
   /** One-time user notices and missing-server languages. */
   noticed: Set<string>;
@@ -90,15 +84,8 @@ export function createNekopiExtension(options: { agentDir?: string;
             }
           }
         }
-        const sessionId = ctx.sessionManager.getSessionId();
-        const imageJobs = new ImageJobs(job => {
-          if (state?.imageJobs !== imageJobs || ctx.sessionManager.getSessionId() !== sessionId) return;
-          pi.sendMessage({ customType: "nekopi:image-job", content: describeImageJob(job),
-            display: true, details: job }, { triggerTurn: true, deliverAs: "followUp" });
-        });
-        state = { loaded, telemetry, toolStarts: new Map(), configuredTools, imageJobs,
-          imageMarkers: new Set(), imageBridgeActive: false,
-          askMarkers: new Set(), askBridgeActive: false, noticed: new Set(), shell };
+        state = { loaded, telemetry, toolStarts: new Map(), configuredTools,
+          imageMarkers: new Set(), imageBridgeActive: false, noticed: new Set(), shell };
         await telemetry.record({ type: "session_start" });
         return state;
       })();
@@ -110,10 +97,8 @@ export function createNekopiExtension(options: { agentDir?: string;
       state = undefined;
       initialization = undefined;
       if (!current) return;
-      current.imageJobs.dispose();
       await current.lsp?.dispose();
       if (current.imageBridgeActive) await deactivateImageBridge();
-      if (current.askBridgeActive) deactivateAskBridge();
       disposeSyntax();
       current.toolStarts.clear();
       await current.telemetry.record({ type: "session_end" });
@@ -145,12 +130,6 @@ export function createNekopiExtension(options: { agentDir?: string;
       if (shell && !current.imageBridgeActive) {
         activateImageBridge();
         current.imageBridgeActive = true;
-      }
-      // Only enabled hosted tools need the session channel.
-      const hosted = current.loaded.config.web.enabled || current.loaded.config.image.enabled;
-      if (shell && hosted && !current.askBridgeActive) {
-        activateAskBridge();
-        current.askBridgeActive = true;
       }
       if (!shell) {
         for (const tool of createSourceTools(ctx.cwd)) {
@@ -229,12 +208,7 @@ export function createNekopiExtension(options: { agentDir?: string;
       if (state) state.preamble = event.systemPrompt.split("\n\n<", 1)[0];
       // Keep Pi-specific help out of ordinary coding context.
       prompt.sections.docs ??= piDocsSection(getPackageDir());
-      if (state?.shell) {
-        const blocks = [NEKOCLI_GUIDANCE,
-          ...(state.loaded.config.web.enabled ? [WEB_GUIDANCE] : []),
-          ...(state.loaded.config.image.enabled ? [IMAGE_GUIDANCE] : [])];
-        prompt.sections.nekocli ??= blocks.join("\n\n");
-      }
+      if (state?.shell) prompt.sections.nekocli ??= NEKOCLI_GUIDANCE;
       for (const [tool, rules] of Object.entries(prompt.toolGuidelines)) {
         const kept = rules.filter(rule => rule !== PI_ENVIRONMENT_RULE);
         if (kept.length !== rules.length) prompt.toolGuidelines[tool] = kept;
@@ -277,17 +251,7 @@ export function createNekopiExtension(options: { agentDir?: string;
       const preview = await readPreviewFeedback({ ...event, ...feedback });
       if (preview) feedback = { ...feedback, ...preview };
       const bridged = await imageFeedback({ ...event, ...feedback }, ctx, current.imageMarkers);
-      let merged = bridged ? { ...feedback, ...bridged } : feedback;
-      if (state !== current) return merged;
-      if (current.askBridgeActive) {
-        const answered = await askFeedback({ ...event, ...merged }, ctx,
-          { web: current.loaded.config.web.enabled, image: current.loaded.config.image.enabled,
-            webTimeoutSeconds: current.loaded.config.web.timeoutSeconds,
-            imageTimeoutSeconds: current.loaded.config.image.timeoutSeconds },
-          current.askMarkers, current.imageJobs);
-        if (answered) merged = { ...merged, ...answered };
-      }
-      return merged;
+      return bridged ? { ...feedback, ...bridged } : feedback;
     });
 
     pi.on("tool_execution_start", (event) => {

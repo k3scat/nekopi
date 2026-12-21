@@ -26,10 +26,6 @@ export const COMMANDS: readonly Command[] = [
     note: "unified diff on stdin; several files in one call; \"@@ 246\" pins a hunk to a line" },
   { name: "edit", args: "<file>", note: "[{\"oldText\": \"...\", \"newText\": \"...\"}] on stdin" },
   { name: "write", args: "<file>", note: "contents on stdin" },
-  { name: "web", args: "<query>", note: "one web search; needs web.enabled" },
-  { name: "image", args: "<prompt>", flags: ["--out", "--from", "--status", "--cancel", "--help", "-h"],
-    valueFlags: ["--out", "--from", "--status", "--cancel"],
-    note: "start a background job to --out; --help for usage and prompting; needs image.enabled" },
 ];
 
 export const COMMAND_NAMES: readonly string[] = COMMANDS.map(command => command.name);
