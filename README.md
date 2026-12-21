@@ -116,9 +116,11 @@ and file limits.
 ## What's here
 
 - `nek grep`, `find`, `read`, `patch`, `edit`, `write`: source work through the shell.
-- `/nekopi config|stats|lsp|prompt`: inspect the session, not another control panel.
+- `nekopi dashboard`: a local page of tokens, cache hits, cost, tool calls, errors
+  and throughput for every Pi session, read from Pi's own session files.
+- `/nekopi config|lsp|prompt`: inspect the session, not another control panel.
 
-Local telemetry is off by default. Language servers are only
+Language servers are only
 used by optional diagnostics in native-tool mode; ordinary `nek` source work
 does not need one. Other extensions can still add tools.
 

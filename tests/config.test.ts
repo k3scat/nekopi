@@ -18,36 +18,36 @@ async function fixture() {
 
 test("only trusted project configuration overrides user values, with origins", async () => {
   const dirs = await fixture();
-  await writeFile(path.join(dirs.agentDir, "nekopi.json"), JSON.stringify({ telemetry: { enabled: true } }));
-  await writeFile(path.join(dirs.cwd, ".pi/nekopi.json"), JSON.stringify({ telemetry: { enabled: false } }));
+  await writeFile(path.join(dirs.agentDir, "nekopi.json"), JSON.stringify({ diagnostics: { enabled: true } }));
+  await writeFile(path.join(dirs.cwd, ".pi/nekopi.json"), JSON.stringify({ diagnostics: { enabled: false } }));
   const untrusted = await loadConfig({ ...dirs, trustedProject: false });
-  expect(untrusted.config.telemetry.enabled).toBe(true);
+  expect(untrusted.config.diagnostics.enabled).toBe(true);
   expect(untrusted.sources.project.status).toBe("untrusted");
   const trusted = await loadConfig({ ...dirs, trustedProject: true });
-  expect(trusted.config.telemetry.enabled).toBe(false);
-  expect(trusted.origins["telemetry.enabled"]).toBe("project");
-  expect(trusted.origins["diagnostics.enabled"]).toBe("default");
+  expect(trusted.config.diagnostics.enabled).toBe(false);
+  expect(trusted.origins["diagnostics.enabled"]).toBe("project");
+  expect(trusted.origins["nekocli.enabled"]).toBe("default");
 });
 
 test("invalid untrusted project data is never parsed", async () => {
   const dirs = await fixture();
   await writeFile(path.join(dirs.cwd, ".pi/nekopi.json"), "broken JSON");
-  expect((await loadConfig({ ...dirs, trustedProject: false })).config.telemetry.enabled).toBe(false);
+  expect((await loadConfig({ ...dirs, trustedProject: false })).config.diagnostics.enabled).toBe(false);
   await expect(loadConfig({ ...dirs, trustedProject: true })).rejects.toThrow("invalid JSON");
 });
 
 test("rejects typos, invalid limits and prototype keys without coercion", async () => {
   const dirs = await fixture();
   for (const value of ['{"diagnostic":{}}', '{"__proto__":{}}', '{"diagnostics":{"enabled":"true"}}',
-    '{"telemetry":{"enabled":1}}', '{"languageServers":{"enabled":"yes"}}']) {
+    '{"nekocli":{"enabled":1}}', '{"languageServers":{"enabled":"yes"}}']) {
     await writeFile(path.join(dirs.agentDir, "nekopi.json"), value);
     await expect(loadConfig({ ...dirs, trustedProject: true })).rejects.toThrow();
   }
 });
 
 // The semantic layer is permitted by default and asked nothing by default.
-// Diagnostics and telemetry stay off.
-for (const [section, expected] of [["diagnostics", false], ["telemetry", false], ["languageServers", true]] as const) {
+// Diagnostics stay off.
+for (const [section, expected] of [["diagnostics", false], ["languageServers", true]] as const) {
   test(`${section} follows project trust and reports configuration origins`, async () => {
     const dirs = await fixture();
     expect((await loadConfig({ ...dirs, trustedProject: false })).config[section].enabled).toBe(expected);
@@ -89,7 +89,8 @@ test("server overrides are validated field by field and only from a trusted laye
 });
 
 for (const [section, message] of [["sourceTools", "there is no mode to select"], ["delegation", "nekopi-lab"],
-  ["codeIntelligence", "languageServers"], ["output", "delegation previews"], ["web", "oai-cli"], ["image", "oai-cli"]] as const) {
+  ["codeIntelligence", "languageServers"], ["output", "delegation previews"], ["web", "oai-cli"], ["image", "oai-cli"],
+  ["telemetry", "nekopi dashboard"]] as const) {
   test(`retired ${section} configuration gives an explicit migration error`, async () => {
     const dirs = await fixture();
     await writeFile(path.join(dirs.cwd, ".pi/nekopi.json"), JSON.stringify({ [section]: { enabled: true } }));

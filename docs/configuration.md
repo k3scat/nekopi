@@ -20,7 +20,6 @@ Use `/reload` after changing settings.
 | `languageServers.enabled` | `true` | Allow an installed language server or project compiler to start when needed |
 | `languageServers.servers` | — | Server recipe overrides; see below |
 | `diagnostics.enabled` | `false` | Before/after file diagnostics on native edit and write tools in trusted projects |
-| `telemetry.enabled` | `false` | Write local metadata logs for cross-run statistics |
 
 Missing values keep their defaults. The former `web` and `image` sections are
 retired and rejected; web search and image generation moved to the standalone
@@ -113,9 +112,8 @@ sh scripts/install-servers.sh python go       # install these
 | `nekopi inspect` | Effective NekoPi settings, sources and field origins |
 | `nekopi inspect --trust-project` | Include project settings for this inspection; does not grant Pi trust |
 | `nekopi lsp` | Server detection and installation hints, without a provider login |
-| `nekopi adoption --days 7` | Tool counts from enabled telemetry logs |
+| `nekopi dashboard --open` | Local usage dashboard for every Pi session; see [Usage dashboard](#usage-dashboard) |
 | `/nekopi config` | Effective configuration in a session |
-| `/nekopi stats` | Current-session tool counts and provider-reported model usage |
 | `/nekopi lsp` | Server detection in the current workspace |
 | `/nekopi prompt` | The assembled system prompt |
 
@@ -123,25 +121,46 @@ sh scripts/install-servers.sh python go       # install these
 viewer; edits in that viewer are discarded. `doctor` returns nonzero for missing
 required parts, but does not test provider logins or make generation requests.
 
-Retired sections (`sourceTools`, `delegation`, `codeIntelligence`, `output`) are
-rejected with migration guidance. Use `languageServers` instead of
-`codeIntelligence`; the others have no current counterpart.
+Retired sections (`sourceTools`, `delegation`, `codeIntelligence`, `output`,
+`web`, `image`, `telemetry`) are rejected with migration guidance. Use
+`languageServers` instead of `codeIntelligence`, the
+[`oai` CLI](https://github.com/Nya-Foundation/oai-cli) instead of `web` and
+`image`, and `nekopi dashboard` instead of `telemetry`; the others have no
+current counterpart.
+
+## Usage dashboard
+
+```sh
+nekopi dashboard --open
+```
+
+Serves a page at `http://127.0.0.1:4747` with, per session: cost, requests,
+input/output/reasoning tokens, cache read and write, cache hit rate, output
+tokens per second, tool calls by tool, tool and request errors, and a
+per-request timeline. The overview groups the same figures by day, model and
+project. An open session refreshes every two seconds; Live pauses it.
+
+It reads Pi's session files, so it covers plain Pi sessions as well as NekoPi's,
+and there is nothing to enable: `<agent directory>/sessions/`, plus a custom
+directory from `PI_CODING_AGENT_SESSION_DIR` or Pi's `sessionDir` setting.
+`--dir DIR` reads other directories instead, `--agent-dir DIR` another agent
+directory, and `--port N` another port (`0` picks a free one). It writes nothing.
+
+Each file is parsed once and then only from the bytes appended since, and
+unchanged answers are a `304`, so leaving the page open costs little.
+
+Figures are Pi's. Cost is provider-billed where the provider reports it,
+otherwise Pi's catalog estimate, and zero for providers without prices. Some
+providers do not report cache writes, so zero can mean "not reported". Cache
+hit is cache read over all prompt tokens. Tokens per second is output over the
+whole request, including time to the first token. Usage outside requests, such
+as cache warming and compaction, counts toward cost and is listed separately.
+
+The server listens on 127.0.0.1 and refuses requests for any other host name.
+The page shows metrics and each session's first prompt as its title, never the
+conversation; session files themselves do contain it.
 
 ## Local data
-
-In-memory counters work with telemetry off. In default mode they count `bash`
-executions, not individual `nek` operations inside a shell command.
-
-With telemetry enabled, `<agent directory>/nekopi/telemetry/` gets a JSONL file
-per run. Records contain session/tool/model identifiers, timing, error flags,
-text byte counts and provider-reported model usage. NekoPi's telemetry excludes
-prompts, arguments, file contents, outputs and credentials. Pi's own sessions
-are separate and can contain conversation and tool content.
-
-Logs use private permissions, a 10 MiB run limit and a 128-record pending queue.
-Storage failure stops logging, not the agent. There is no automatic log deletion.
-Durations can overlap and output bytes exclude image data and later context
-repetition; neither is an elapsed-time or billing measure.
 
 Reading an image uses a temporary sidecar consumed by the session; closing
 the session cleans up its image bridge. [Tool limits](tools.md#read) still apply.

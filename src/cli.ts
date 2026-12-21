@@ -16,6 +16,12 @@ export async function runCli(args: string[]): Promise<void> {
       }
       if (!isPackageUpdate(options)) throw new Error(UPDATE_HELP);
     }
+    if (args[0] === "dashboard") {
+      // Like updates, the dashboard reads files and never needs Pi loaded.
+      const { runDashboard }: typeof import("./dashboard-server.ts") = await import(new URL("./dashboard-server.js", import.meta.url).href);
+      await runDashboard(args.slice(1), fileURLToPath(new URL("../dist/dashboard/", import.meta.url)));
+      return;
+    }
     // Keep Pi and its native dependencies out of the self-update process.
     const { runMainCli }: typeof import("./cli-main.ts") = await import(new URL("./cli-main.js", import.meta.url).href);
     await runMainCli(args);

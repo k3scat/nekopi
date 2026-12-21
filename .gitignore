@@ -21,3 +21,10 @@ __pycache__/
 bench/
 tests/bench/
 tests/test_*.py
+
+# Next.js build state for the dashboard; its export is copied into dist.
+dashboard/.next/
+dashboard/out/
+dashboard/next-env.d.ts
+dashboard/tsconfig.tsbuildinfo
+dashboard/AGENTS.md

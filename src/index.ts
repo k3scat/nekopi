@@ -1,7 +1,5 @@
-import path from "node:path";
 import { getAgentDir, getPackageDir, type BeforeAgentStartEvent, type ExtensionAPI, type ExtensionContext, type ExtensionFactory } from "@earendil-works/pi-coding-agent";
 import { loadConfig, type LoadedConfig } from "./config.ts";
-import { createTelemetry, type Telemetry } from "./telemetry.ts";
 import { createSourceTools } from "./source-tools.ts";
 import { createEditRecoveryTool } from "./tools/edit.ts";
 import { createReadBufferTool } from "./tools/read.ts";
@@ -13,7 +11,6 @@ import { activateImageBridge, deactivateImageBridge, imageFeedback } from "./too
 import { readPreviewFeedback } from "./tools/bash/read-preview.ts";
 import { exposeOnPath, launcher } from "./tools/launcher.ts";
 import { COMPLETION_GUIDELINES, NEKOCLI_GUIDANCE, PI_ENVIRONMENT_RULE, piDocsSection } from "./prompt.ts";
-import { renderStats } from "./stats.ts";
 import { loadPersonas, personaMessages, previewPersona, type Personas } from "./persona.ts";
 
 const ANOMALOUS_NATIVE_BASH_TIMEOUT_SECONDS = 1_000;
@@ -24,8 +21,6 @@ interface SessionState {
   personas?: Promise<Personas>;
   promptOptions?: BeforeAgentStartEvent["systemPromptOptions"];
   preamble?: string;
-  telemetry: Telemetry;
-  toolStarts: Map<string, number>;
   configuredTools: string[];
   imageMarkers: Set<string>;
   imageBridgeActive: boolean;
@@ -64,12 +59,6 @@ export function createNekopiExtension(options: { agentDir?: string;
     function initialize(ctx: ExtensionContext): Promise<SessionState> {
       initialization ??= (async () => {
         const loaded = await loadConfig({ cwd: ctx.cwd, agentDir, trustedProject: ctx.isProjectTrusted() });
-        const telemetry = createTelemetry({
-          enabled: loaded.config.telemetry.enabled,
-          directory: path.join(agentDir, "nekopi", "telemetry"),
-          sessionId: ctx.sessionManager.getSessionId(),
-          onError: (error) => { if (ctx.hasUI) ctx.ui.notify(error.message, "warning"); },
-        });
         const configuredTools = createSourceTools(ctx.cwd).map(tool => tool.name);
         // Keep tool selection and prompt guidance in sync if the launcher is missing.
         let shell = loaded.config.nekocli.enabled;
@@ -84,9 +73,8 @@ export function createNekopiExtension(options: { agentDir?: string;
             }
           }
         }
-        state = { loaded, telemetry, toolStarts: new Map(), configuredTools,
+        state = { loaded, configuredTools,
           imageMarkers: new Set(), imageBridgeActive: false, noticed: new Set(), shell };
-        await telemetry.record({ type: "session_start" });
         return state;
       })();
       return initialization;
@@ -100,9 +88,6 @@ export function createNekopiExtension(options: { agentDir?: string;
       await current.lsp?.dispose();
       if (current.imageBridgeActive) await deactivateImageBridge();
       disposeSyntax();
-      current.toolStarts.clear();
-      await current.telemetry.record({ type: "session_end" });
-      await current.telemetry.close();
     }
 
     pi.on("session_start", async (event, ctx) => {
@@ -254,27 +239,7 @@ export function createNekopiExtension(options: { agentDir?: string;
       return bridged ? { ...feedback, ...bridged } : feedback;
     });
 
-    pi.on("tool_execution_start", (event) => {
-      state?.toolStarts.set(event.toolCallId, performance.now());
-    });
-    pi.on("tool_execution_end", async (event) => {
-      if (!state) return;
-      const started = state.toolStarts.get(event.toolCallId);
-      state.toolStarts.delete(event.toolCallId);
-      await state.telemetry.record({
-        type: "tool", tool: event.toolName, callId: event.toolCallId,
-        ...(event.parentToolCallId ? { parentId: event.parentToolCallId } : {}),
-        durationMs: started === undefined ? 0 : Math.round(performance.now() - started),
-        isError: event.isError, outputBytes: textBytes(event.result),
-      });
-    });
-    pi.on("message_end", async (event) => {
-      if (!state || event.message.role !== "assistant") return;
-      await state.telemetry.record({ type: "usage", provider: event.message.provider, model: event.message.model,
-        usage: event.message.usage, usageReported: event.message.usage.totalTokens > 0 });
-    });
     pi.on("agent_end", (_event, ctx) => {
-      state?.toolStarts.clear();
       const current = state;
       if (!current?.lsp || !ctx.hasUI) return;
       // Installation hints go to the user, once per language.
@@ -286,12 +251,12 @@ export function createNekopiExtension(options: { agentDir?: string;
     });
 
     pi.registerCommand("nekopi", {
-      description: "Inspect nekopi configuration, session statistics, language servers, or the effective prompt",
+      description: "Inspect nekopi configuration, language servers, or the effective prompt",
       async handler(args, ctx) {
         if (!ctx.hasUI) throw new Error("/nekopi requires an interactive or RPC UI. Use 'nekopi inspect' for configuration in a shell.");
         const command = args.trim() || "config";
-        if (!["config", "stats", "prompt", "lsp"].includes(command)) {
-          ctx.ui.notify("Usage: /nekopi config|stats|prompt|lsp", "warning");
+        if (!["config", "prompt", "lsp"].includes(command)) {
+          ctx.ui.notify("Usage: /nekopi config|prompt|lsp", "warning");
           return;
         }
         const current = await initialize(ctx);
@@ -305,22 +270,12 @@ export function createNekopiExtension(options: { agentDir?: string;
         }
         const text = command === "prompt" ? previewPersona(ctx.getSystemPrompt(), persona)
           : command === "lsp" ? renderDoctor(ctx.cwd, await lspDoctor(ctx.cwd, current.loaded.config.languageServers.servers), await installerPath())
-          : command === "stats" ? renderStats(current.telemetry.snapshot())
           : JSON.stringify(current.loaded, null, 2);
-        const title = command === "stats" ? "NekoPi current run statistics"
-          : command === "lsp" ? "NekoPi language servers" : `NekoPi ${command}`;
+        const title = command === "lsp" ? "NekoPi language servers" : `NekoPi ${command}`;
         await ctx.ui.editor(title, text);
       },
     });
   };
-}
-
-function textBytes(value: unknown): number {
-  if (typeof value !== "object" || value === null || !("content" in value) || !Array.isArray(value.content)) return 0;
-  return value.content.reduce((bytes: number, block: unknown) => bytes + (
-    typeof block === "object" && block !== null && "type" in block && block.type === "text" && "text" in block && typeof block.text === "string"
-      ? Buffer.byteLength(block.text) : 0
-  ), 0);
 }
 
 export default createNekopiExtension();

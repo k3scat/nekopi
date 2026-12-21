@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { mkdir, readFile, readdir, writeFile } from "node:fs/promises";
+import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import {
   fauxAssistantMessage,
@@ -204,7 +204,7 @@ describe("Pi SDK integration", () => {
   });
 
   test("retains Pi tools and registers the harness through public extension APIs", async () => {
-    const fixture = await createSdkFixture({ sixTools: true, globalConfig: { telemetry: { enabled: true } } });
+    const fixture = await createSdkFixture({ sixTools: true });
     try {
       expect(fixture.session.getActiveToolNames().sort()).toEqual(SIX_TOOLS);
       expect(fixture.session.extensionRunner.getRegisteredCommands().some((command) => command.name === "nekopi")).toBe(true);
@@ -218,33 +218,10 @@ describe("Pi SDK integration", () => {
       expect(result?.role).toBe("toolResult");
       if (result?.role !== "toolResult") throw new Error("Missing read result.");
       expect(resultText(result)).toContain("fixture source");
-      const directory = join(fixture.agentDir, "nekopi", "telemetry");
-      const logFiles = await readdir(directory);
-      expect(logFiles).toHaveLength(1);
-      const logFile = logFiles[0];
-      if (!logFile) throw new Error("Missing telemetry file.");
-      const log = await readFile(join(directory, logFile), "utf8");
-      const records = log.trim().split("\n").map((line) => JSON.parse(line));
-      expect(records.filter((record) => record.type === "tool").map((record) => record.tool)).toEqual(["read"]);
-      expect(records.filter((record) => record.type === "usage")).toHaveLength(2);
-      expect(log).not.toContain("fixture source");
-      expect(log).not.toContain("input.txt");
-      expect(log).not.toContain("Read completed.");
       expect(fixture.errors).toEqual([]);
     } finally {
       await fixture.cleanup();
     }
-  });
-
-  test("telemetry stays off until it is configured", async () => {
-    const fixture = await createSdkFixture();
-    try {
-      await writeFile(join(fixture.cwd, "input.txt"), "fixture source\n");
-      fixture.setResponses([call("read", { path: "input.txt" }), fauxAssistantMessage("Read completed.")]);
-      await fixture.session.prompt("Read input.txt.");
-      await expect(readdir(join(fixture.agentDir, "nekopi", "telemetry"))).rejects.toThrow();
-      expect(fixture.errors).toEqual([]);
-    } finally { await fixture.cleanup(); }
   });
 
   test("loads the package manifest through Pi's extension loader", async () => {

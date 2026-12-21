@@ -15,7 +15,6 @@ interface NekopiConfig {
   languageServers: { enabled: boolean; servers?: Record<string, ServerOverride> };
   nekocli: { enabled: boolean };
   diagnostics: { enabled: boolean };
-  telemetry: { enabled: boolean };
 }
 
 const DEFAULT_CONFIG: Readonly<NekopiConfig> = {
@@ -24,7 +23,6 @@ const DEFAULT_CONFIG: Readonly<NekopiConfig> = {
   // Fall back to native tools if the CLI is disabled or unavailable.
   nekocli: { enabled: true },
   diagnostics: { enabled: false },
-  telemetry: { enabled: false },
 };
 
 type ConfigSection = keyof NekopiConfig;
@@ -45,6 +43,7 @@ const retired: Record<string, string> = {
   codeIntelligence: "'codeIntelligence' is retired. Use 'languageServers', which governs the semantic layer rather than a tool.",
   output: "'output' is retired. It bounded delegation previews, and delegation moved to the nekopi-lab repository.",
   web: "'web' is retired. Web search moved to the standalone oai CLI (npm install -g @k3scat/oai-cli).",
+  telemetry: "'telemetry' is retired. Run 'nekopi dashboard' for usage read from Pi's own session files.",
   image: "'image' is retired. Image generation moved to the standalone oai CLI (npm install -g @k3scat/oai-cli).",
 };
 
