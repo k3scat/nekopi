@@ -116,7 +116,36 @@ test("a clean three-way retry still applies the patch", async () => {
     const result = await patch(cwd, diff);
     expect(result.failed).not.toBe(true);
     expect(result.text).toContain("three-way merge");
+    expect(result.text).toStartWith("Patched 1 file(s):\nsource.txt\n");
     expect(await readFile(join(cwd, "source.txt"), "utf8")).toBe("a\npatch change\nc\nd\nother change\n");
+    expect(git(cwd, "diff", "--cached", "--name-only")).toBe("");
+  } finally { await rm(cwd, { recursive: true, force: true }); }
+});
+
+test("a patch run from a subdirectory applies everything or nothing", async () => {
+  const cwd = await mkdtemp(join(tmpdir(), "nekocli-subdirectory-"));
+  const sub = join(cwd, "sub");
+  try {
+    await mkdir(sub);
+    for (const path of ["top.txt", "sub/inner.txt"]) await writeFile(join(cwd, path), "old\n");
+    await writeFile(join(sub, "empty.txt"), "");
+    git(cwd, "init", "-q");
+    git(cwd, "add", ".");
+    for (const path of ["top.txt", "sub/inner.txt"]) await writeFile(join(cwd, path), "new\n");
+    const diff = git(cwd, "diff");
+    git(cwd, "checkout", "-q", ".");
+
+    for (const check of [true, false]) {
+      const refused = await patch(sub, diff, check);
+      expect(refused.failed).toBe(true);
+      expect(refused.text).toContain("Outside the current directory: top.txt.");
+    }
+    expect(git(cwd, "status", "--porcelain", "--untracked-files=no").replace(/^A .*\n/gmu, "")).toBe("");
+
+    // Envelope paths are relative to the directory the patch runs in.
+    const removed = await patch(sub, "*** Begin Patch\n*** Delete File: empty.txt\n*** End Patch\n");
+    expect(removed.failed).toBeUndefined();
+    expect(git(cwd, "ls-files", "--deleted")).toBe("sub/empty.txt\n");
   } finally { await rm(cwd, { recursive: true, force: true }); }
 });
 

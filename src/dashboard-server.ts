@@ -123,7 +123,6 @@ export async function startDashboard(options: Options & { staticDir: string; log
       const match = /^\/api\/sessions\/([\w.-]{1,200})$/u.exec(path);
       if (match) {
         const id = match[1]!;
-        await store.all();
         return json(request, response, `${id}|${await store.version(id)}`, () => store.session(id));
       }
       if (path.startsWith("/api/")) return send(response, 404, "Unknown endpoint.");

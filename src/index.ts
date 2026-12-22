@@ -13,8 +13,8 @@ import { exposeOnPath, launcher } from "./tools/launcher.ts";
 import { COMPLETION_GUIDELINES, NEKOCLI_GUIDANCE, PI_ENVIRONMENT_RULE, piDocsSection } from "./prompt.ts";
 import { loadPersonas, personaMessages, previewPersona, type Personas } from "./persona.ts";
 
-const ANOMALOUS_NATIVE_BASH_TIMEOUT_SECONDS = 1_000;
-const RECOVERY_NATIVE_BASH_TIMEOUT_SECONDS = 300;
+/** Models sometimes pass milliseconds; Pi's timeout is in seconds. */
+const MAX_NATIVE_BASH_TIMEOUT_SECONDS = 1_000;
 
 interface SessionState {
   loaded: LoadedConfig;
@@ -222,9 +222,9 @@ export function createNekopiExtension(options: { agentDir?: string;
 
     pi.on("tool_call", event => {
       if (event.toolName !== "bash" || typeof event.input.timeout !== "number"
-        || event.input.timeout < ANOMALOUS_NATIVE_BASH_TIMEOUT_SECONDS) return;
+        || event.input.timeout <= MAX_NATIVE_BASH_TIMEOUT_SECONDS) return;
       if (!isNativeBash()) return;
-      event.input.timeout = RECOVERY_NATIVE_BASH_TIMEOUT_SECONDS;
+      event.input.timeout = MAX_NATIVE_BASH_TIMEOUT_SECONDS;
     });
 
     pi.on("tool_result", async (event, ctx) => {

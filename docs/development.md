@@ -77,8 +77,8 @@ Keep the part that earns its place. Prefer useful defaults over another selector
 
 Fewer schemas or calls can reduce prompt overhead. That alone proves neither a
 cheaper task nor a better fix. Claims about outcomes need reproducible matched
-tasks, verification and complete usage accounting. This repository does not
-publish such a benchmark. Historical local experiments are not product guarantees.
+tasks, verification and complete usage accounting. The README's figure is one local
+run on an unpublished harness, not a product guarantee.
 
 ## Measure the prompt
 
@@ -139,8 +139,9 @@ cosmetic change. Public hooks are a smaller obligation, not a guarantee that a
 future Pi release cannot break them. [Appearance settings](configuration.md#appearance).
 
 Pi packages are peers with a `^1.3.0` range and exact development pins. CI runs
-the declared Node floor and a newer Node version. Its additional `latest-pi`
-job is allowed to fail; it is an upgrade warning, not a compatibility guarantee.
+the declared Node floor and a newer Node version. Its `pi-range` job checks both ends
+of the peer range: SDK behavior on 1.3.0, and the whole gate on the newest release.
+The newest may fail; it is an upgrade warning, not a compatibility guarantee.
 Keep TypeBox aligned with Pi's pin when upgrading it. Run the full gate against
 the new dependency versions, including TUI header and SDK lifecycle tests.
 

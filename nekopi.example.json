@@ -1,4 +1,3 @@
 {
-  "languageServers": { "enabled": true },
-  "telemetry": { "enabled": true }
+  "nekocli": { "enabled": true }
 }

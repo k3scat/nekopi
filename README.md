@@ -23,9 +23,10 @@ Search hits carry declaration labels. Long reads carry a symbol map. Output is
 bounded; when it stops short, it says so. The point is less machinery between
 the agent and the repository—not a new agent framework.
 
-In our 300-task SWE-bench Multilingual run with `gpt-6-luna:high`,
-NekoPi achieved ~15% less estimated model cost than plain Pi; results vary by model
-and workload.
+In one 300-task SWE-bench Multilingual run with `gpt-6-luna:high` (October 2026,
+before 1.0.0), NekoPi's estimated model cost was 20% below plain Pi's (95% interval
+16–25%). Pass rates were not measurably different: 188 against 185. Results vary by
+model and workload.
 
 ## Run it
 

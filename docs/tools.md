@@ -17,13 +17,17 @@ nek grep -- '--files' README.md
 ```
 
 A regex by default; `-F` / `--fixed` searches literal text. `-i` /
-`--ignore-case` ignores case. Hits show `path:line` and, when available, their
-enclosing declaration. Context rows use `-` instead of `:` after the line number.
+`--ignore-case` ignores case; `-w` matches whole words. Hits are grouped under their
+file path and, when available, their enclosing declaration, as `line: text`. Context
+rows use `-` instead of `:` after the line number.
 
 `-e PATTERN` / `--regexp PATTERN` selects one pattern explicitly. Its value can
 start with a dash or be `--` itself. Combine alternatives with `a|b` rather than
 repeating `-e`. Unknown options are rejected. Options can appear before or after
 paths, but not after the `--` marker.
+
+Common ripgrep spellings work: `-l` for `--files`, `-A`/`-B`/`-C` for `--context`,
+attached values such as `-C3` and `--glob=*.ts`, and combined flags such as `-in`.
 
 `--files` returns paths only. Repeat `--glob` / `-g` for ordered rules;
 `!pattern` excludes, and a later rule wins. Traversal follows ripgrep's ignore
@@ -85,7 +89,8 @@ nek patch < fix.diff && npm test
 Reads a multi-file unified diff from stdin and applies it with `git apply`.
 `--check` (`-n`, `--dry-run`) checks without writing. Moved context and incorrect
 hunk counts have recovery paths; a stale or ambiguous hunk needs a corrected
-diff, not a blind retry. `@@ 246` can pin a hunk to a line.
+diff, not a blind retry. `@@ 246` can pin a hunk to a line. A diff that reaches outside
+the current directory is refused whole, and recovery never changes what is staged.
 
 The `*** Begin Patch` envelope is also accepted, including add/delete operations.
 Envelope hunks are placed before changes are written; an unresolved hunk prevents
@@ -127,6 +132,5 @@ No annotation is proof of success; a focused test is not a project-wide check.
 Successful summaries add metadata rather than extra prose. User-defined Bash
 replacements do not receive these hooks.
 
-Extremely large built-in Bash timeouts (1,000 seconds or more) are capped at
-300 seconds. Two completion guidelines ask the agent to check scope and finish
+Built-in Bash timeouts are capped at 1,000 seconds. Two completion guidelines ask the agent to check scope and finish
 feasible work or name a blocker. These are instructions, not verification.

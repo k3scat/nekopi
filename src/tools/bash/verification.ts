@@ -34,13 +34,9 @@ const LISTING = /(?:^|\s)--(?:collect-only|co|list|listTests|test-list-tests|no-
  * A `\"` inside double quotes ends the quote one character early here, which
  * is wrong. It is left wrong because the result is a segment that no runner
  * pattern matches, so the command reports nothing rather than reporting
- * something false, and no scored stream has contained one.
+ * something false.
  *
- * Chained commands are the point. `NEKOCLI_GUIDANCE` tells the model to chain
- * an edit with its test, and a blanket character guard refused every such
- * call. Across the three 2026-10-13 full draws, 111 of the 229 readable calls
- * that run a test runner are chains, so most test runs went unread by the one
- * mechanism that reports a test which verified nothing.
+ * Chains must be read: `NEKOCLI_GUIDANCE` tells the model to chain an edit with its test.
  */
 function segments(command: string): string[] | undefined {
   const parts: string[] = [];
@@ -145,9 +141,6 @@ export function reportedVerification(command: string, output: string): ReportedV
    * test files, or per-test lines to count. An `ok` line alone proves tests
    * passed but not how many, and reporting that as zero would be a false alarm
    * on every ordinary run.
-   *
-   * It matters because `go test -run <names>` is how 50 of this suite's tasks
-   * are scored, and a name that matches nothing prints a warning and exits 0.
    */
   if (family === "go" || family === "script") {
     const ran = [...text.matchAll(/^(?:    )?--- (PASS|FAIL|SKIP): /gmu)];

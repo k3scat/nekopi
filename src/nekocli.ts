@@ -2,7 +2,7 @@
 import { constants } from "node:fs";
 import { access, writeFile, mkdir, readFile, realpath, stat, lstat, open } from "node:fs/promises";
 import { dirname, isAbsolute, relative, resolve } from "node:path";
-import { COMMANDS, COMMAND_NAMES, usage } from "./tools/commands.ts";
+import { COMMANDS, COMMAND_NAMES, usage, type Command } from "./tools/commands.ts";
 import { applyPatch } from "./tools/patch.ts";
 import { findFiles } from "./tools/find/core.ts";
 import { search, SEARCH_PATH_LIMIT } from "./tools/search/core.ts";
@@ -14,12 +14,22 @@ import { inside, resolveInside } from "./tools/workspace-path.ts";
 
 export { envelopeFiles } from "./tools/patch.ts";
 
-/** Long enough for a cold language server, short enough to fail a hung one. */
 const TIMEOUT_MS = 120_000;
 
 const USAGE = usage();
 
 interface Result { text: string; failed?: boolean }
+
+/** Split `--flag=value`, `-C3` and `-in` into the separate tokens the parser reads. */
+function expand(argument: string, definition: Command): string[] {
+  if (definition.flags?.includes(argument)) return [argument];
+  const takesValue = (flag: string) => definition.valueFlags?.includes(flag);
+  const [, long, value] = /^(--[^=]+)=(.*)$/su.exec(argument) ?? [];
+  if (long && takesValue(long)) return [long, value!];
+  const short = argument.slice(0, 2);
+  if (argument.startsWith("--") || argument.length < 3 || !definition.flags?.includes(short)) return [argument];
+  return [short, takesValue(short) ? argument.slice(2) : `-${argument.slice(2)}`];
+}
 
 /** Parse once, preserving option values and everything after the end marker. */
 function flags(argv: string[], command: string) {
@@ -29,12 +39,14 @@ function flags(argv: string[], command: string) {
   if (definition) {
     let kept = 0;
     for (let index = 0; index < argv.length; index++) {
-      const argument = argv[index]!;
+      let argument = argv[index]!;
       if (argument === "--") {
         while (++index < argv.length) argv[kept++] = argv[index]!;
         break;
       }
       if (argument === "-" || !argument.startsWith("-")) { argv[kept++] = argument; continue; }
+      const parts = expand(argument, definition);
+      if (parts.length > 1) { argv.splice(index, 1, ...parts); argument = parts[0]!; }
       if (!definition.flags?.includes(argument)) {
         const hint = command === "grep" ? "Use -e PATTERN or -- for a pattern that starts with \"-\"."
           : "Use -- before paths or text that start with \"-\".";
@@ -153,8 +165,8 @@ async function dispatch(argv: string[], cwd: string,
       return lines;
     });
     const context = around.length ? Math.max(count("context") ?? 0, ...around) : count("context");
-    const files = present("files"), ignoreCase = present("i", "ignore-case");
-    const fixed = present("F", "fixed");
+    const files = present("files", "l"), ignoreCase = present("i", "ignore-case");
+    const fixed = present("F", "fixed"), word = present("w");
     const patterns = values("regexp", "-e");
     if (patterns.length > 1) throw new Error("grep takes one pattern; combine alternatives as 'a|b'");
     const [pattern, ...paths] = patterns.length ? [patterns[0]!, ...rest] : rest;
@@ -184,7 +196,7 @@ async function dispatch(argv: string[], cwd: string,
       ...(context === undefined ? {} : { context }),
       ...(limit === undefined ? {} : { limit }),
       ...(files ? { outputMode: "files" as const } : {}), ...(ignoreCase ? { ignoreCase: true } : {}),
-      ...(fixed ? { literal: true } : {}),
+      ...(fixed ? { literal: true } : {}), ...(word ? { wordRegexp: true } : {}),
     }, absent.length ? { maxOutputBytes: 49 * 1024 } : {}, AbortSignal.timeout(TIMEOUT_MS));
     let text = textOf(result).replace(
       /(^Incomplete: [^\n]*), or use outputMode: files\.$/mu,
@@ -196,8 +208,7 @@ async function dispatch(argv: string[], cwd: string,
       text = text.replace(/^No matches found\.$/mu, "No matches found in existing paths.");
       text += `\nIncomplete: ${missing}`;
     }
-    // A search that could not run is not a search that found nothing, and
-    // exiting 0 let a chained command run on as though it had.
+    // A search that could not run must stop a chained command.
     return result.isError || absent.length ? { text, failed: true } : { text };
   }
 
@@ -225,7 +236,6 @@ async function dispatch(argv: string[], cwd: string,
     if (lines !== undefined && symbol !== undefined) {
       throw new Error("--lines and --symbol select source differently; use one of them");
     }
-    // Resolve bare names through syntax, without a language server.
     if (!path && symbol !== undefined) {
       const found = await declarationsOf(cwd, symbol, AbortSignal.timeout(TIMEOUT_MS));
       if (found.declared.length !== 1 || found.incomplete) return { text: describeDeclarations(symbol, found),

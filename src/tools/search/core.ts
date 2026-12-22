@@ -19,6 +19,7 @@ export type SearchInput = Omit<GrepToolInput, "glob" | "path"> & {
   glob?: string | string[];
   outputMode?: "content" | "files";
   maxMatchesPerFile?: number;
+  wordRegexp?: boolean;
 };
 interface SearchResult {
   content: { type: "text"; text: string }[];
@@ -113,14 +114,7 @@ function windows(row: SourceRow): ByteRange[] {
   return merged;
 }
 
-/**
- * Render one hit as line: text, under a heading its file and symbol supply.
- *
- * The path used to lead every line and the enclosing symbol used to trail
- * every match, which was about half of this tool's output. Both are facts
- * about a group of hits, so the group states them once. Clipping and unsafe
- * characters stay visible.
- */
+/** Render one hit as `line: text`; its heading supplies the file and symbol. */
 function renderExcerpt(row: SourceRow, range: ByteRange, sampled = false): { text: string; line: string } {
   const text = row.source.subarray(range.start, range.end).toString("utf8");
   const separator = row.kind === "match" ? ":" : "-";
@@ -129,7 +123,7 @@ function renderExcerpt(row: SourceRow, range: ByteRange, sampled = false): { tex
   return { text, line: `  ${row.line}${separator}${sampled ? " [sample]" : ""} ${body}` };
 }
 
-/** The file and symbol headings a run of hits no longer repeats per line. */
+/** The file and symbol headings shared by a run of hits. */
 function heading(path: string, label: string | undefined, previous: { path?: string; label?: string }): string[] {
   const lines: string[] = [];
   const display = UNSAFE_PATH.test(path) ? JSON.stringify(path) : path;
@@ -146,6 +140,7 @@ function searchArgs(cwd: string, input: SearchInput, mode: string[]) {
   if (input.maxMatchesPerFile !== undefined) args.push("--max-count", String(input.maxMatchesPerFile));
   if (input.literal) args.push("--fixed-strings");
   if (input.ignoreCase) args.push("--ignore-case");
+  if (input.wordRegexp) args.push("--word-regexp");
   for (const glob of Array.isArray(input.glob) ? input.glob : input.glob ? [input.glob] : []) args.push("--glob", glob);
   const paths = Array.isArray(input.path) ? input.path : [input.path ?? "."];
   args.push("--glob", "!.git", "--", input.pattern, ...paths.map(path => resolve(cwd, path)));
@@ -222,11 +217,8 @@ async function collect(cwd: string, input: SearchInput, executable: string, maxS
         }
       } catch (error) { errors.push(String(error)); stop(); }
       if (!stopped && bytes > maxStreamBytes) {
-        // Past the row limit the stream is only being counted, so running out
-        // of bytes makes the distribution partial rather than the result
-        // broken. Before the counting pass this stopped at the row limit and
-        // never reached here; erroring instead would turn a capped search on a
-        // very broad pattern into a failed one.
+        // Past the row limit the stream is only counted, so running out of
+        // bytes leaves the distribution partial, not the result broken.
         if (overflow) countTruncated = true;
         else errors.push("Search stream byte limit reached; remaining matches and context are unknown.");
         stop();

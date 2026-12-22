@@ -97,17 +97,6 @@ function add(into: Tally, from: Tally): void {
   into.cacheRead += from.cacheRead; into.cacheWrite += from.cacheWrite; into.cost += from.cost;
 }
 
-/** Share of prompt tokens served from cache. Undefined when nothing was sent. */
-export function cacheHit(value: Tally): number | undefined {
-  const prompt = value.input + value.cacheRead + value.cacheWrite;
-  return prompt > 0 ? value.cacheRead / prompt : undefined;
-}
-
-/** End-to-end output rate, including time to first token. */
-export function tokensPerSecond(value: Pick<Totals, "timedOutput" | "durationMs">): number | undefined {
-  return value.durationMs > 0 ? value.timedOutput / (value.durationMs / 1000) : undefined;
-}
-
 function textOf(content: unknown): string | undefined {
   if (typeof content === "string") return content;
   if (!Array.isArray(content)) return undefined;
@@ -206,20 +195,22 @@ function apply(state: Parsed, entry: Record<string, unknown>): void {
   detail.requests.push(request);
 }
 
-function fresh(file: string, version: string): Parsed {
-  return { version, offset: 0, rest: Buffer.alloc(0), pending: new Map(), detail: {
+function fresh(file: string): Parsed {
+  return { version: "", offset: 0, rest: Buffer.alloc(0), pending: new Map(), detail: {
     id: basename(file, ".jsonl"), file, cwd: "", project: "", title: "", startedAt: 0, updatedAt: 0,
     models: [], totals: totals(), requests: [], tools: [], extra: [] } };
 }
 
 /** Parse only the bytes appended since the last read; a shrunk or replaced file starts over. */
-async function refresh(previous: Parsed | undefined, file: string, size: number, version: string): Promise<Parsed> {
+async function refresh(previous: Parsed | undefined, file: string, version: string): Promise<Parsed> {
   if (previous?.version === version) return previous;
-  const state = previous && size >= previous.offset ? previous : fresh(file, version);
-  state.version = version;
-  if (size > state.offset) {
-    const handle = await open(file, "r");
-    try {
+  const handle = await open(file, "r");
+  let state: Parsed;
+  try {
+    // The file may have grown since the scan; record the version actually read.
+    const { size, mtimeMs } = await handle.stat();
+    state = previous && size >= previous.offset ? previous : fresh(file);
+    if (size > state.offset) {
       const chunk = Buffer.alloc(size - state.offset);
       const { bytesRead } = await handle.read(chunk, 0, chunk.length, state.offset);
       state.offset += bytesRead;
@@ -234,9 +225,10 @@ async function refresh(previous: Parsed | undefined, file: string, size: number,
       data = data.subarray(start);
       // Keep a copy: the remainder must not pin the whole chunk in memory.
       state.rest = Buffer.from(data);
-    } finally {
-      await handle.close();
     }
+    state.version = `${size}:${mtimeMs}`;
+  } finally {
+    await handle.close();
   }
   const detail = state.detail;
   detail.project = detail.cwd ? basename(detail.cwd) : "";
@@ -272,7 +264,7 @@ async function jsonlFiles(root: string, depth: number, into: Set<string>): Promi
 
 /** Session files are read on demand and cached by size and modification time. */
 export class SessionStore {
-  private parsed = new Map<string, Parsed>();
+  private parsed = new Map<string, Promise<Parsed>>();
   private scanned?: { at: number; files: Map<string, string> };
 
   constructor(private readonly roots: readonly string[]) {}
@@ -292,11 +284,12 @@ export class SessionStore {
     return files;
   }
 
+  /** Refreshes of one file queue up: overlapping reads would apply the same bytes twice. */
   private async load(file: string, version: string): Promise<SessionDetail> {
-    const size = Number(version.split(":")[0]);
-    const state = await refresh(this.parsed.get(file), file, size, version);
-    this.parsed.set(file, state);
-    return state.detail;
+    const previous = this.parsed.get(file)?.catch(() => undefined);
+    const next = Promise.resolve(previous).then(state => refresh(state, file, version));
+    this.parsed.set(file, next);
+    return (await next).detail;
   }
 
   async all(): Promise<SessionDetail[]> {
@@ -318,8 +311,8 @@ export class SessionStore {
   async version(id?: string): Promise<string> {
     const files = await this.scan();
     if (!id) return [...files].map(([file, version]) => `${file}=${version}`).sort().join("|");
-    const detail = [...this.parsed.values()].find(state => state.detail.id === id);
-    return detail ? `${detail.detail.file}=${files.get(detail.detail.file) ?? "gone"}` : "unknown";
+    const file = (await this.session(id))?.file;
+    return file ? `${file}=${files.get(file) ?? "gone"}` : "unknown";
   }
 }
 
