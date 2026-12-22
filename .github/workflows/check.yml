@@ -62,8 +62,12 @@ jobs:
           bun-version: 1.2.18
       - name: Ensure ripgrep is installed
         run: command -v rg || (sudo apt-get update && sudo apt-get install --yes ripgrep)
-      - run: bun install --ignore-scripts
-      - run: bun add -d --exact @earendil-works/pi-ai@${{ matrix.pi }} @earendil-works/pi-coding-agent@${{ matrix.pi }}
+      # Bun keeps the locked Pi while it satisfies the peer range, so pin the peer entries too.
+      - name: Install Pi ${{ matrix.pi }}
+        run: |
+          version=$(npm view @earendil-works/pi-coding-agent@${{ matrix.pi }} version)
+          sed -i -E "s#(\"@earendil-works/pi-[a-z-]+\": )\"[^\"]+\"#\1\"$version\"#" package.json
+          bun install --ignore-scripts
       - run: ${{ matrix.check }}
 
   release:
