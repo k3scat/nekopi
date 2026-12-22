@@ -8,8 +8,7 @@ Pi owns models, credentials, sessions, themes and keybindings. Use its `/login`,
 3. `.pi/nekopi.json` in the working directory, only after Pi trusts that project.
 
 `PI_CODING_AGENT_DIR` changes the agent directory. Files are strict JSON, limited
-to 64 KiB. Unknown keys and invalid values are rejected. Sections merge by field;
-a supplied `languageServers.servers` map replaces the lower-precedence map.
+to 64 KiB. Unknown keys and invalid values are rejected.
 Use `/reload` after changing settings.
 
 ## Settings
@@ -17,9 +16,6 @@ Use `/reload` after changing settings.
 | Setting | Default | Effect |
 | --- | --- | --- |
 | `nekocli.enabled` | `true` | Source operations through `nek`; the agent gets `bash` instead of separate source tools |
-| `languageServers.enabled` | `true` | Allow an installed language server or project compiler to start when needed |
-| `languageServers.servers` | — | Server recipe overrides; see below |
-| `diagnostics.enabled` | `false` | Before/after file diagnostics on native edit and write tools in trusted projects |
 
 Missing values keep their defaults. The former `web` and `image` sections are
 retired and rejected; web search and image generation moved to the standalone
@@ -29,12 +25,6 @@ through Bash like any other installed command.
 `nekocli.enabled: false` keeps separate native source tools, with NekoPi's read
 and edit feedback. The same fallback is used when the `nek` launcher is missing.
 User tool overrides and explicit SDK tool selections take priority.
-
-`diagnostics.enabled` only works in native-tool mode and also needs
-`languageServers.enabled`. In default shell mode it produces a notice, not a
-diagnostic report. Bash edits are not observed. Diagnostics cover the changed
-file, not the project or tests, and may include pre-existing errors. A failed
-query does not undo the edit.
 
 ## Personality
 
@@ -61,60 +51,15 @@ Reload after editing, creating, or deleting a file. There is no file watcher,
 additional CLI command, or JSON setting. `/nekopi prompt` shows the persona in
 the existing prompt viewer; edits in that viewer are still discarded.
 
-## Language servers
-
-Normal `nek` search and reading use ripgrep and tree-sitter, not a language server.
-`nekopi lsp` reports detection; it does not start a semantic query. Servers are
-started on demand for diagnostics. NekoPi does not install them during a task.
-
-Automatic diagnostics require a trusted project, even when enabled in user
-settings. Otherwise native edits and writes continue without starting a server
-or loading the project's TypeScript compiler. Trust the project and reload to
-enable diagnostics. Revoking trust stops diagnostics at the next use and closes
-the existing semantic layer. Server detection with `nekopi lsp` does not execute
-servers and remains available in untrusted projects.
-
-Discovery checks `PATH`, ancestor project binaries and common user locations.
-Built-in recipes cover TypeScript/TSX/JavaScript, Python, Go, Rust, C/C++, Java
-and shell. TypeScript/JavaScript can fall back to the project's own TypeScript
-server. Missing or failed servers leave source commands available.
-
-```json
-{
-  "languageServers": {
-    "servers": {
-      "go": { "command": "/opt/bin/gopls", "args": ["-rpc.trace"] },
-      "zig": { "command": "zls", "extensions": [".zig"] }
-    }
-  }
-}
-```
-
-An override accepts `command`, `args`, `rootMarkers`, `extensions` and
-`initializationOptions`. Unspecified fields use the built-in recipe, when one
-exists. Arguments replace the recipe's arguments. A language without a recipe
-needs a command; extensions associate its files with that language. These are
-programs running with your permissions, not sandboxed plugins.
-
-Provision servers yourself, or inspect the pinned installer before using it:
-
-```sh
-sh scripts/install-servers.sh                 # report installed servers
-sh scripts/install-servers.sh --print all     # print commands only
-sh scripts/install-servers.sh python go       # install these
-```
-
 ## Inspect and troubleshoot
 
 | Command | Shows |
 | --- | --- |
-| `nekopi doctor` | Runtime, launcher, ripgrep, grammars, settings and server checks |
+| `nekopi doctor` | Runtime, launcher, ripgrep, grammar and settings checks |
 | `nekopi inspect` | Effective NekoPi settings, sources and field origins |
 | `nekopi inspect --trust-project` | Include project settings for this inspection; does not grant Pi trust |
-| `nekopi lsp` | Server detection and installation hints, without a provider login |
 | `nekopi dashboard --open` | Local usage dashboard for every Pi session; see [Usage dashboard](#usage-dashboard) |
 | `/nekopi config` | Effective configuration in a session |
-| `/nekopi lsp` | Server detection in the current workspace |
 | `/nekopi prompt` | The assembled system prompt |
 
 `/nekopi` defaults to `config`. These session commands use Pi's editor as a
@@ -122,11 +67,11 @@ viewer; edits in that viewer are discarded. `doctor` returns nonzero for missing
 required parts, but does not test provider logins or make generation requests.
 
 Retired sections (`sourceTools`, `delegation`, `codeIntelligence`, `output`,
-`web`, `image`, `telemetry`) are rejected with migration guidance. Use
-`languageServers` instead of `codeIntelligence`, the
-[`oai` CLI](https://github.com/Nya-Foundation/oai-cli) instead of `web` and
-`image`, and `nekopi dashboard` instead of `telemetry`; the others have no
-current counterpart.
+`web`, `image`, `telemetry`, `languageServers`, `diagnostics`) are rejected with
+migration guidance. Use the [`oai` CLI](https://github.com/Nya-Foundation/oai-cli)
+instead of `web` and `image`, `nekopi dashboard` instead of `telemetry`, and the
+project's own type checker through Bash instead of `languageServers` and
+`diagnostics`; the others have no current counterpart.
 
 ## Usage dashboard
 

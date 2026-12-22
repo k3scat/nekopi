@@ -1,28 +1,13 @@
 import { readFile } from "node:fs/promises";
 import path from "node:path";
 
-/** A per-language server override, for a binary or options nekopi cannot guess. */
-interface ServerOverride {
-  command?: string;
-  args?: string[];
-  initializationOptions?: Record<string, unknown>;
-  rootMarkers?: string[];
-  /** File extensions this server handles, for a language the syntax layer lacks. */
-  extensions?: string[];
-}
-
 interface NekopiConfig {
-  languageServers: { enabled: boolean; servers?: Record<string, ServerOverride> };
   nekocli: { enabled: boolean };
-  diagnostics: { enabled: boolean };
 }
 
 const DEFAULT_CONFIG: Readonly<NekopiConfig> = {
-  // Servers start lazily; diagnostics needs native-tool mode.
-  languageServers: { enabled: true },
   // Fall back to native tools if the CLI is disabled or unavailable.
   nekocli: { enabled: true },
-  diagnostics: { enabled: false },
 };
 
 type ConfigSection = keyof NekopiConfig;
@@ -40,8 +25,10 @@ export interface LoadedConfig {
 const retired: Record<string, string> = {
   sourceTools: "'sourceTools' is retired. Nekopi has one source tool set; there is no mode to select.",
   delegation: "'delegation' is retired. Review workers moved to the nekopi-lab repository.",
-  codeIntelligence: "'codeIntelligence' is retired. Use 'languageServers', which governs the semantic layer rather than a tool.",
+  codeIntelligence: "'codeIntelligence' is retired. Source commands use tree-sitter, which has no setting.",
   output: "'output' is retired. It bounded delegation previews, and delegation moved to the nekopi-lab repository.",
+  languageServers: "'languageServers' is retired. Run a type checker through Bash instead.",
+  diagnostics: "'diagnostics' is retired. Run a type checker through Bash instead.",
   web: "'web' is retired. Web search moved to the standalone oai CLI (npm install -g @k3scat/oai-cli).",
   telemetry: "'telemetry' is retired. Run 'nekopi dashboard' for usage read from Pi's own session files.",
   image: "'image' is retired. Image generation moved to the standalone oai CLI (npm install -g @k3scat/oai-cli).",
@@ -49,40 +36,6 @@ const retired: Record<string, string> = {
 
 function isObject(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-
-/** Server overrides may launch programs; loadConfig enforces their trust boundary. */
-function validateServers(value: unknown, source: string): Record<string, ServerOverride> {
-  if (!isObject(value)) throw new Error(`${source}: 'languageServers.servers' must be an object.`);
-  const servers: Record<string, ServerOverride> = {};
-  for (const [language, entry] of Object.entries(value)) {
-    if (!/^[a-z][a-z0-9_]{0,31}$/.test(language)) throw new Error(`${source}: '${language}' is not a language id.`);
-    if (!isObject(entry)) throw new Error(`${source}: 'languageServers.servers.${language}' must be an object.`);
-    const override: ServerOverride = {};
-    for (const [key, field] of Object.entries(entry)) {
-      const at = `languageServers.servers.${language}.${key}`;
-      if (key === "command") {
-        if (typeof field !== "string" || !field.trim() || field.length > 1_024) throw new Error(`${source}: '${at}' must be a nonempty string.`);
-        override.command = field;
-      } else if (key === "args" || key === "rootMarkers") {
-        if (!Array.isArray(field) || field.length > 32 || field.some(item => typeof item !== "string" || !item.length)) {
-          throw new Error(`${source}: '${at}' must be an array of up to 32 nonempty strings.`);
-        }
-        override[key] = [...field as string[]];
-      } else if (key === "extensions") {
-        if (!Array.isArray(field) || field.length > 32
-          || field.some(item => typeof item !== "string" || !/^\.?[A-Za-z0-9_+-]{1,16}$/.test(item))) {
-          throw new Error(`${source}: '${at}' must be up to 32 file extensions, such as ['.zig'].`);
-        }
-        override.extensions = (field as string[]).map(item => item.replace(/^\./, "").toLowerCase());
-      } else if (key === "initializationOptions") {
-        if (!isObject(field)) throw new Error(`${source}: '${at}' must be an object.`);
-        override.initializationOptions = structuredClone(field);
-      } else throw new Error(`${source}: unknown setting '${at}'.`);
-    }
-    servers[language] = override;
-  }
-  return servers;
 }
 
 function validateConfig(value: unknown, source: string): ConfigPatch {
@@ -94,19 +47,12 @@ function validateConfig(value: unknown, source: string): ConfigPatch {
     if (!isObject(fields)) throw new Error(`${source}: '${section}' must be an object.`);
     const defaults = DEFAULT_CONFIG[section as ConfigSection];
     const validated: Record<string, unknown> = {};
-    let servers: Record<string, ServerOverride> | undefined;
     for (const [key, field] of Object.entries(fields)) {
-      // `servers` is a map rather than a scalar, so it is not in the defaults.
-      if (section === "languageServers" && key === "servers") {
-        servers = validateServers(field, source);
-        continue;
-      }
       if (!Object.hasOwn(defaults, key)) throw new Error(`${source}: unknown setting '${section}.${key}'.`);
-      // Every remaining setting is a boolean switch.
       if (typeof field !== "boolean") throw new Error(`${source}: '${section}.${key}' must be boolean.`);
       validated[key] = field;
     }
-    patch[section] = servers ? { ...validated, servers } : validated;
+    patch[section] = validated;
   }
   return patch as ConfigPatch;
 }

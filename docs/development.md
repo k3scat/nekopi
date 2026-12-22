@@ -53,15 +53,13 @@ nothing added to the package's runtime dependencies.
 | [patch.ts](../src/tools/patch.ts), [patch/](../src/tools/patch/) | Diff/envelope parsing, hunk placement and Git application |
 | [search.ts](../src/tools/search.ts), [find.ts](../src/tools/find.ts) | ripgrep scans, ignore rules and bounded results |
 | [read/](../src/tools/read/), [syntax/](../src/tools/syntax/) | Snapshots, symbols, ranges and grammar support |
-| [edit/](../src/tools/edit/) | Match recovery and optional native-tool diagnostics |
+| [edit.ts](../src/tools/edit.ts) | Match recovery for the native edit tool |
 | [bash/](../src/tools/bash/) | Built-in Bash feedback and session bridges |
-| [lsp/](../src/tools/lsp/), [typescript/](../src/tools/typescript/) | Language-server and project-compiler clients |
 | [dashboard-server.ts](../src/dashboard-server.ts), [dashboard/](../src/dashboard/) | `nekopi dashboard`: session parsing, aggregation and the local HTTP server |
 | [dashboard/](../dashboard/) | Dashboard UI: Next.js, Tailwind and shadcn/ui (`components/ui`, vendored from the registry), a static export copied into `dist/dashboard` by the build |
 
-Text uses ripgrep. Syntax uses tree-sitter without a server. Optional diagnostics
-use an installed language server or project TypeScript compiler. Missing grammars
-or servers should remove detail, not prevent ordinary source work.
+Text uses ripgrep. Syntax uses tree-sitter without a server. Missing grammars should
+remove detail, not prevent ordinary source work.
 
 ## Design
 
@@ -72,7 +70,7 @@ Keep the part that earns its place. Prefer useful defaults over another selector
 - Return source, locations and actionable failures. Report limits when reached;
   keep diagnostic accounting in structured details when it does not change a decision.
 - Bound input, output, pending work and session-owned resources.
-- Do not silently install servers, switch credentials or change billing routes.
+- Do not silently install tools, switch credentials or change billing routes.
 - Use Pi's public APIs. Keep its tool overrides, allowlists and custom prompts working.
 
 Fewer schemas or calls can reduce prompt overhead. That alone proves neither a
@@ -107,20 +105,13 @@ Bash result hooks compose. Preserve `structuredContent` when returning visible
 content, so later hooks retain the complete output and exit status. Image reads
 attach blocks through the image bridge, using signed session-bound markers.
 
-On `session_shutdown`, remove image sidecars and dispose server/parser resources. SDK hosts must emit shutdown before disposing the session.
+On `session_shutdown`, remove image sidecars and dispose parser resources. SDK hosts must emit shutdown before disposing the session.
 
 ## Language support
 
 [Syntax rules](../src/tools/syntax/languages.ts) map extensions and grammar nodes
 to declarations. Test source fidelity, nested names, ambiguous symbols, missing
 grammars and oversized files. Trees are deleted after use, not cached across edits.
-
-[Server recipes](../src/tools/lsp/servers.ts) contain binaries, arguments and root
-markers. [The scripted server](../tests/helpers/lsp-server.mjs) exercises protocol
-behavior offline. Cold indexing, process exit and timeouts need explicit tests.
-Surface an unavailable server rather than treating silence as proof of absence.
-Installation hints belong in the human-facing `lsp` report, not agent results.
-The compiler preflight is not a sandbox against concurrent configuration changes.
 
 ## Branding and upgrades
 

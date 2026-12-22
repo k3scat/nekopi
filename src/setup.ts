@@ -4,7 +4,6 @@ import { loadConfig } from "./config.ts";
 import { launcher } from "./tools/launcher.ts";
 import { isParsed, parseSource } from "./tools/syntax/parser.ts";
 import { resolveRipgrep } from "./tools/search.ts";
-import { lspDoctor } from "./tools/lsp/doctor.ts";
 
 /** A check's outcome. `fail` means a command the model reaches for will not work. */
 export type Status = "ok" | "warn" | "fail";
@@ -72,19 +71,9 @@ async function checkGrammars(): Promise<Check> {
     fix: "reinstall dependencies; symbol maps and `read --symbol` fall back to plain text meanwhile" };
 }
 
-async function checkServers(cwd: string, overrides: Parameters<typeof lspDoctor>[1]): Promise<Check> {
-  const rows = await lspDoctor(cwd, overrides);
-  if (!rows.length) return { name: "servers", status: "ok", detail: "no mapped language in this workspace" };
-  const found = rows.filter(row => row.command).length;
-  return { name: "servers", status: found ? "ok" : "warn",
-    detail: `${found} of ${rows.length} language(s) have a server`,
-    ...(found === rows.length ? {} : { fix: "run `nekopi lsp` for the per-language report" }) };
-}
-
 export async function environmentChecks(cwd: string, agentDir: string,
   trustedProject = false): Promise<Check[]> {
   const loaded = await loadConfig({ cwd, agentDir, trustedProject });
-  const overrides = loaded.config.languageServers.servers ?? {};
   const settings: Check = {
     name: "settings",
     status: "ok",
@@ -98,9 +87,6 @@ export async function environmentChecks(cwd: string, agentDir: string,
     await checkRipgrep(cwd),
     await checkGrammars(),
     settings,
-    loaded.config.languageServers.enabled
-      ? await checkServers(cwd, overrides)
-      : { name: "servers", status: "ok" as const, detail: "languageServers.enabled is false" },
   ];
 }
 
@@ -126,14 +112,4 @@ export async function runSetup(cwd: string, agentDir: string, trustedProject: bo
   const checks = await environmentChecks(cwd, agentDir, trustedProject);
   console.log(renderChecks(checks));
   return ready(checks);
-}
-
-export async function runLsp(cwd: string, agentDir: string, trustedProject: boolean): Promise<void> {
-  const { installerPath, renderDoctor } = await import("./tools/lsp/doctor.ts");
-  const loaded = await loadConfig({ cwd, agentDir, trustedProject });
-  if (!loaded.config.languageServers.enabled) {
-    console.log("languageServers.enabled is false; nekopi will not start a server.\n");
-  }
-  const rows = await lspDoctor(cwd, loaded.config.languageServers.servers ?? {});
-  console.log(renderDoctor(cwd, rows, await installerPath()));
 }

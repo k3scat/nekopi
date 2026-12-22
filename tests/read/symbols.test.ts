@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { parseSource, isParsed } from "../../src/tools/syntax/parser.ts";
-import { enclosing, findSymbol, occurrenceOf, outlineOf, type Symbol } from "../../src/tools/syntax/symbols.ts";
+import { enclosing, findSymbol, outlineOf, type Symbol } from "../../src/tools/syntax/symbols.ts";
 import { languageFor } from "../../src/tools/syntax/languages.ts";
 
 /** Flatten to "kind name" pairs so a test states structure, not formatting. */
@@ -176,7 +176,7 @@ test("C# outlines block namespaces, types and members", async () => {
       "  class Store", "    constructor Store", "    method Read",
     ]);
     const store = symbols[0]!.children.find(symbol => symbol.name === "Store")!;
-    expect([store.startLine, store.endLine, store.nameLine, store.nameColumn]).toEqual([7, 12, 7, 16]);
+    expect([store.startLine, store.endLine]).toEqual([7, 12]);
     expect(findSymbol(symbols, "Store/Read").map(symbol => symbol.startLine)).toEqual([11]);
     expect(shape(outlineOf(parsed.tree.rootNode, parsed.rules, { includeMembers: true }).symbols))
       .toContain("    field count");
@@ -283,29 +283,4 @@ test("the fallback refuses to guess between several same-named members", async (
   expect(findSymbol(symbols, "A/load").map(symbol => symbol.startLine)).toEqual([1]);
   // C/load matches no path, and `load` alone is ambiguous, so report nothing.
   expect(findSymbol(symbols, "C/load")).toEqual([]);
-});
-
-test("a name the file only uses resolves to its first occurrence", async () => {
-  // lsp definition tells the model which declaration a use binds to, which is
-  // the point of having it. Before this the resolver only knew declarations,
-  // so asking about an imported name was refused and the model was sent to
-  // outline instead: the tool rejected the one gesture its guideline promised.
-  const source = [
-    "import { type Money } from \"./money.ts\";",
-    "// Money in a comment is not a use.",
-    "const note = \"Money in a string is not a use.\";",
-    "export interface Entry { amount: Money }",
-  ].join("\n");
-  const parsed = await parseSource("ledger.ts", source);
-  if (!isParsed(parsed)) throw new Error("expected a parse");
-  try {
-    const at = occurrenceOf(parsed.tree.rootNode, "Money");
-    expect(at).toEqual({ line: 1, column: 15 });
-    // A path argument resolves on its last segment, as findSymbol does.
-    expect(occurrenceOf(parsed.tree.rootNode, "Entry")).toEqual({ line: 4, column: 18 });
-    expect(occurrenceOf(parsed.tree.rootNode, "absent")).toBeUndefined();
-    expect(occurrenceOf(parsed.tree.rootNode, "")).toBeUndefined();
-  } finally {
-    parsed.tree.delete();
-  }
 });

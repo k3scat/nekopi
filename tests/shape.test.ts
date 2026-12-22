@@ -73,9 +73,7 @@ describe("the default shape", () => {
       const text = JSON.stringify(result);
       expect(text, "the model's shell could not find nek or nekocli").not.toContain("command not found");
       expect(text.split("nekocli <command>")).toHaveLength(3);
-      // Every command the prompt advertises is in the help it just received,
-      // read from the code rather than written out: the same list hardcoded in
-      // three places all went stale when `lsp` was retired.
+      // Every command the prompt advertises is in the help it just received.
       for (const command of COMMAND_NAMES) {
         expect(text).toContain(`  ${command} `);
       }
@@ -179,23 +177,6 @@ describe("the default shape", () => {
         return fauxAssistantMessage("Ready.");
       }]);
       await fixture.session.prompt("Report readiness.");
-      expect(fixture.errors).toEqual([]);
-    } finally { await fixture.cleanup(); }
-  });
-
-  test("a diagnostics setting the shape cannot honour is not silently ignored", async () => {
-    // The post-edit report attaches to the `edit` and `write` tools, so the
-    // default shape has no consumer for it. Doing nothing quietly is the
-    // failure mode worth preventing; the session says so instead.
-    const notices: string[] = [];
-    const fixture = await createSdkFixture({ globalConfig: { diagnostics: { enabled: true } },
-      extensions: [pi => { pi.on("session_start", (_event, ctx) => {
-        if (ctx.hasUI) notices.push("ui");
-      }); }] });
-    try {
-      expect(fixture.session.getActiveToolNames()).toEqual(["bash"]);
-      // The semantic layer is not built either, since nothing would read it.
-      expect(fixture.session.getToolDefinition("lsp")).toBeUndefined();
       expect(fixture.errors).toEqual([]);
     } finally { await fixture.cleanup(); }
   });
