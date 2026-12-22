@@ -40,6 +40,7 @@ jobs:
   # Both ends of the peer range. Prompt wording and token baselines follow the
   # pinned Pi, so the floor runs the SDK-facing suites only.
   pi-range:
+    name: pi-range (${{ matrix.pi }})
     runs-on: ubuntu-latest
     timeout-minutes: 15
     continue-on-error: ${{ matrix.pi == 'latest' }}
