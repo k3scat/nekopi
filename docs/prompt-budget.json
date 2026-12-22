@@ -1,11 +1,11 @@
 {
   "version": "0.1.0",
-  "piVersion": "1.10.0",
+  "piVersion": "1.11.0",
   "tokenizerEncoding": "o200k_base",
   "shapes": {
     "pi": {
       "version": "0.1.0",
-      "piVersion": "1.10.0",
+      "piVersion": "1.11.0",
       "shape": "pi",
       "systemPrompt": {
         "total": 486,
@@ -92,7 +92,7 @@
     },
     "default": {
       "version": "0.1.0",
-      "piVersion": "1.10.0",
+      "piVersion": "1.11.0",
       "shape": "default",
       "systemPrompt": {
         "total": 513,

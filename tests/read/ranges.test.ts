@@ -49,7 +49,7 @@ test("one native snapshot serves sorted, merged ranges with exact line evidence 
   await writeFile(join(cwd, "source.txt"), source);
   let reads = 0;
   const read = tool({ operations: { access, async readFile(path) { reads++; return readFile(path); } } });
-  const args = { path: "@source.txt", ranges: [{ start: 395, end: 445 }, { start: 110, end: 140 }, { start: 130, end: 155 }] };
+  const args = { path: "./source.txt", ranges: [{ start: 395, end: 445 }, { start: 110, end: 140 }, { start: 130, end: 155 }] };
   const result = await read.execute("ranges", args, undefined, undefined, ctx());
   expect(reads).toBe(1);
   verifySource(result, source);

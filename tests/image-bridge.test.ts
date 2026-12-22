@@ -44,7 +44,7 @@ test("default Bash shape attaches images from chained nek reads", async () => {
         expect(result.content.filter(block => block.type === "image")).toHaveLength(2);
         expect(result.content.filter(block => block.type === "image").every(block => block.mimeType === "image/png")).toBe(true);
         const text = result.content.flatMap(block => block.type === "text" ? [block.text] : []).join("\n");
-        expect(text).toContain("Read image file [image/png]");
+        for (const name of ["first.png", "second.png"]) expect(text).toContain(`Read image file ${name} [image/png]`);
         expect(text).not.toContain("[nekopi:image:");
         return fauxAssistantMessage("Images inspected.");
       },

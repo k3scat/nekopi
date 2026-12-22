@@ -314,7 +314,7 @@ async function dispatch(argv: string[], cwd: string,
     const { createEditRecoveryTool } = await import("./tools/edit.ts");
     const tool = createEditRecoveryTool(cwd, {
       access(actual) {
-        // Native edit expands @, ~ and Unicode spaces. Never validate one path
+        // Native edit expands ~ and, before Pi 1.11, @ and Unicode spaces. Never validate one path
         // and then let that expansion mutate a different file.
         if (actual !== absolute) throw new Error("edit needs a literal path inside the workspace");
         return access(actual, constants.R_OK | constants.W_OK);
