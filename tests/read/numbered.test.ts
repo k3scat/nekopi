@@ -76,7 +76,7 @@ test("labels the native buffer once and separates CRLF, control characters and f
   const options: ReadToolOptions = { operations: { access, async readFile(path) { captured.push(path); return readFile(path); } } };
   const native = createReadToolDefinition("/unused", options), numbered = createNumberedReadToolDefinition("/unused", options);
   expect(numbered.parameters).toEqual(native.parameters);
-  const args = { path: "@source.txt", offset: 2, limit: 3 };
+  const args = { path: "./source.txt", offset: 2, limit: 3 };
   const original = await native.execute("native", args, undefined, undefined, ctx());
   captured.length = 0;
   const result = await numbered.execute("numbered", args, undefined, undefined, ctx());
