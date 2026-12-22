@@ -62,9 +62,7 @@ export function occurrencesOf(source: string, needle: string): number[] {
  *
  * A multi-line hunk usually fails on one of its lines rather than all of them,
  * so the longest leading run that occurs exactly once names the place to look,
- * and the line that differs is the one after it. Without this the model is
- * told only that its text is absent, and a measured run spent a turn rereading
- * a file to find a missing ` = null` at the end of one line.
+ * and the line that differs is the one after it.
  */
 function nearMiss(source: string, oldText: string): Unplaced["near"] | undefined {
   const lines = oldText.split("\n");

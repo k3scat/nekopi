@@ -1,5 +1,5 @@
-import { lstat, realpath } from "node:fs/promises";
-import { dirname, isAbsolute, relative, resolve, sep } from "node:path";
+import { realpath } from "node:fs/promises";
+import { isAbsolute, relative, resolve, sep } from "node:path";
 
 /** Whether `path` stays within `root`. Both are resolved paths. */
 export function inside(root: string, path: string): boolean {
@@ -34,30 +34,6 @@ export async function resolveInside(cwd: string, requested: string): Promise<Wor
     if (isAbsolute(requested) || !inside(root, resolve(root, requested))) return undefined;
     const absolute = await realpath(resolve(root, requested));
     if (!inside(root, absolute)) return undefined;
-    return { root, absolute, display: relative(root, absolute) };
-  } catch {
-    return undefined;
-  }
-}
-
-/**
- * Resolve a path for a file that does not exist yet, or refuse it.
- *
- * `resolveInside` resolves the target itself, which a file being created has
- * no entry for. The containment check is therefore on the nearest existing
- * ancestor: an absolute path or a `..` escape is refused before any syscall,
- * and a symlinked parent is refused after resolving it.
- */
-export async function resolveNewInside(cwd: string, requested: string):
-Promise<{ root: string; absolute: string; display: string } | undefined> {
-  try {
-    const root = await realpath(resolve(cwd));
-    const absolute = resolve(root, requested);
-    if (isAbsolute(requested) || !inside(root, absolute)) return undefined;
-    if (await lstat(absolute).catch(() => undefined)) return undefined;
-    let existing = dirname(absolute);
-    while (!(await lstat(existing).catch(() => undefined))) existing = dirname(existing);
-    if (!inside(root, await realpath(existing))) return undefined;
     return { root, absolute, display: relative(root, absolute) };
   } catch {
     return undefined;

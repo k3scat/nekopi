@@ -3,7 +3,7 @@ import { fauxAssistantMessage, fauxToolCall } from "@earendil-works/pi-ai";
 import { createBashToolDefinition, defineTool } from "@earendil-works/pi-coding-agent";
 import { createSdkFixture } from "../helpers/model-server.ts";
 
-test("native Bash caps anomalous long timeouts", async () => {
+test("native Bash caps long timeouts without shortening a smaller one", async () => {
   const seen = new Map<string, number | undefined>();
   const fixture = await createSdkFixture({ extensions: [pi => {
     pi.on("tool_result", event => {
@@ -27,12 +27,12 @@ test("native Bash caps anomalous long timeouts", async () => {
     ]);
     await fixture.session.prompt("Run three short commands.");
     expect(Object.fromEntries(seen)).toEqual({
-      "printf capped # private-token": 300,
-      "printf boundary": 300,
-      "printf observed": 300,
+      "printf capped # private-token": 1000,
+      "printf boundary": 1000,
+      "printf observed": 1000,
       "printf retained": 120,
       "printf longer": 999,
-      "printf long": 300,
+      "printf long": 1000,
       "printf absent": undefined,
     });
     const results = fixture.session.messages.filter(message => message.role === "toolResult");

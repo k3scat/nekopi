@@ -7,19 +7,11 @@ export interface Symbol {
   /** One-based inclusive source lines covering the whole declaration. */
   startLine: number;
   endLine: number;
-  /**
-   * One-based position of the declared name itself. A language server wants the
-   * cursor on the identifier, not on a leading `export` or modifier list.
-   * Columns are UTF-16 code units, as the protocol requires.
-   */
-  nameLine: number;
-  nameColumn: number;
   children: Symbol[];
 }
 
 const MAX_NAME = 80;
 const MAX_SYMBOLS = 2_000;
-const MAX_NODES = 200_000;
 
 /**
  * Kinds that describe a value rather than structure. A module level value is
@@ -55,11 +47,9 @@ function declaratorName(node: Node): Node | undefined {
 }
 
 /** Label an impl block from the types it names, as `Trait for Type`. */
-function typeLabel(node: Node): { text: string; at: Node } | undefined {
+function typeLabel(node: Node): string | undefined {
   const trait = node.childForFieldName("trait"), type = node.childForFieldName("type");
-  if (trait && type) return { text: `${trait.text} for ${type.text}`, at: type };
-  const only = type ?? trait;
-  return only ? { text: only.text, at: only } : undefined;
+  return trait && type ? `${trait.text} for ${type.text}` : (type ?? trait)?.text;
 }
 
 /** True when a C-style declarator chain declares a function. */
@@ -79,19 +69,15 @@ function kindOf(node: Node, rules: LanguageRules): string | undefined {
   return data !== undefined && !declaresFunction(node) ? data : kind;
 }
 
-function nameOf(node: Node, rules: LanguageRules): { text: string; at: Node } | undefined {
+function nameOf(node: Node, rules: LanguageRules): string | undefined {
   if (rules.typeLabelled?.has(node.type)) return typeLabel(node);
   const field = node.childForFieldName("name");
-  if (field) return { text: field.text, at: field };
-  if (rules.declarator?.has(node.type)) {
-    const declared = declaratorName(node);
-    return declared ? { text: declared.text, at: declared } : undefined;
-  }
+  if (field) return field.text;
+  if (rules.declarator?.has(node.type)) return declaratorName(node)?.text;
   // Java fields hold a declarator directly; C# adds a variable declaration.
   const variables = node.namedChildren.find(child => child?.type === "variable_declaration");
   const declarator = (variables ?? node).namedChildren.find(child => child?.type === "variable_declarator");
-  const named = declarator?.childForFieldName("name");
-  return named ? { text: named.text, at: named } : undefined;
+  return declarator?.childForFieldName("name")?.text;
 }
 
 /**
@@ -135,10 +121,9 @@ export function outlineOf(root: Node, rules: LanguageRules,
         const name = nameOf(child, rules);
         // A declaration with no recoverable name is an anonymous expression,
         // not an outline entry; its body can still hold named members.
-        if (name) {
-          const symbol: Symbol = { kind, name: clip(name.text), startLine: child.startPosition.row + 1,
-            endLine: child.endPosition.row + 1, nameLine: name.at.startPosition.row + 1,
-            nameColumn: name.at.startPosition.column + 1, children: [] };
+        if (name !== undefined) {
+          const symbol: Symbol = { kind, name: clip(name), startLine: child.startPosition.row + 1,
+            endLine: child.endPosition.row + 1, children: [] };
           into.push(symbol);
           count++;
           visit(child, symbol.children, depth + 1, inCallable || CALLABLE_KINDS.has(kind), true);
@@ -202,36 +187,4 @@ export function findSymbol(symbols: readonly Symbol[], query: string): Symbol[] 
   if (matches.length || parts.length === 1) return matches;
   const leaf = matchPath(symbols, parts.slice(-1));
   return leaf.length === 1 ? leaf : [];
-}
-
-/**
- * The first place a name is written as an identifier in this file.
- *
- * A language server resolves whatever the cursor sits on, so a use serves as
- * well as a declaration. Asking for a definition of a name the file only
- * imports is the ordinary editor gesture, and the declaration outline cannot
- * answer it. Walking the tree rather than matching text keeps the hit off
- * comments and string literals, where no server would resolve anything.
- */
-export function occurrenceOf(root: Node, name: string): { line: number; column: number } | undefined {
-  if (!name) return undefined;
-  const stack: Node[] = [root];
-  let best: { line: number; column: number } | undefined;
-  let visited = 0;
-  while (stack.length) {
-    const node = stack.pop()!;
-    if (++visited > MAX_NODES) break;
-    if (node.childCount === 0) {
-      if (node.type.endsWith("identifier") && node.text === name) {
-        const at = { line: node.startPosition.row + 1, column: node.startPosition.column + 1 };
-        if (!best || at.line < best.line || (at.line === best.line && at.column < best.column)) best = at;
-      }
-      continue;
-    }
-    for (let index = node.childCount - 1; index >= 0; index -= 1) {
-      const child = node.child(index);
-      if (child) stack.push(child);
-    }
-  }
-  return best;
 }

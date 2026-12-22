@@ -45,7 +45,7 @@ describe("setup", () => {
   test("the checks run against this checkout and name every subsystem", async () => {
     const checks = await environmentChecks(process.cwd(), getAgentDir());
     expect(checks.map(check => check.name)).toEqual(
-      ["versions", "node", "nek", "ripgrep", "grammars", "settings", "servers"]);
+      ["versions", "node", "nek", "ripgrep", "grammars", "settings"]);
     // This checkout is built and its grammars install with the package.
     const byName = new Map(checks.map(check => [check.name, check]));
     expect(byName.get("node")!.status).toBe("ok");

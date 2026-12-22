@@ -4,7 +4,8 @@ import { request as httpRequest } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { cacheHit, overview, SessionStore, tokensPerSecond } from "../src/dashboard/sessions.ts";
+import { cacheHit, rate } from "../dashboard/app/lib.ts";
+import { overview, SessionStore } from "../src/dashboard/sessions.ts";
 import { parseDashboardArgs, startDashboard } from "../src/dashboard-server.ts";
 
 const directories: string[] = [];
@@ -56,7 +57,7 @@ test("a session parses incrementally, including a line split across writes", asy
   expect(totals.cost).toBeCloseTo(0.03);
   expect(totals.extra.cost).toBeCloseTo(0.001);
   expect(cacheHit(totals)).toBeCloseTo(900 / 2000);
-  expect(tokensPerSecond(totals)).toBeCloseTo(500 / 3);
+  expect(rate(totals.timedOutput, totals.durationMs)).toBeCloseTo(500 / 3);
   expect(session!.requests[0]!.tools).toEqual([{ name: "bash", durationMs: 50 }, { name: "bash", error: true, durationMs: 30 }]);
 
   const summary = overview([session!]);
@@ -64,6 +65,19 @@ test("a session parses incrementally, including a line split across writes", asy
   expect(summary.totals.cost).toBeCloseTo(0.031);
   expect(summary.models.map(row => row.key)).toEqual(["openai/m"]);
   expect(overview([session!], Date.now()).totals.requests).toBe(0);
+});
+
+test("overlapping reads of a growing file all see the appended entries", async () => {
+  const root = await sessionDir();
+  const file = join(root, "--project--", "s1.jsonl");
+  await writeFile(file, header + first);
+  const store = new SessionStore([root]);
+  await store.all();
+  await appendFile(file, second.repeat(2_000));
+  await Bun.sleep(1100);
+  // Sampled as each read resolves: the store reuses one detail object per file.
+  const requests = () => store.session("s1").then(session => session!.totals.requests);
+  expect(await Promise.all([requests(), requests(), requests()])).toEqual([2_001, 2_001, 2_001]);
 });
 
 function get(port: number, path: string, headers: Record<string, string> = {}) {

@@ -3,8 +3,6 @@ import { loadConfig, type LoadedConfig } from "./config.ts";
 import { createSourceTools } from "./source-tools.ts";
 import { createEditRecoveryTool } from "./tools/edit.ts";
 import { createReadBufferTool } from "./tools/read.ts";
-import { createSemanticLayer, type SemanticLayer } from "./tools/lsp.ts";
-import { installerPath, lspDoctor, renderDoctor } from "./tools/lsp/doctor.ts";
 import { disposeSyntax } from "./tools/syntax/parser.ts";
 import { nativeBashFeedback } from "./tools/bash/feedback.ts";
 import { activateImageBridge, deactivateImageBridge, imageFeedback } from "./tools/bash/image-bridge.ts";
@@ -13,8 +11,8 @@ import { exposeOnPath, launcher } from "./tools/launcher.ts";
 import { COMPLETION_GUIDELINES, NEKOCLI_GUIDANCE, PI_ENVIRONMENT_RULE, piDocsSection } from "./prompt.ts";
 import { loadPersonas, personaMessages, previewPersona, type Personas } from "./persona.ts";
 
-const ANOMALOUS_NATIVE_BASH_TIMEOUT_SECONDS = 1_000;
-const RECOVERY_NATIVE_BASH_TIMEOUT_SECONDS = 300;
+/** Models sometimes pass milliseconds; Pi's timeout is in seconds. */
+const MAX_NATIVE_BASH_TIMEOUT_SECONDS = 1_000;
 
 interface SessionState {
   loaded: LoadedConfig;
@@ -24,11 +22,6 @@ interface SessionState {
   configuredTools: string[];
   imageMarkers: Set<string>;
   imageBridgeActive: boolean;
-  lsp?: SemanticLayer;
-  /** One-time user notices and missing-server languages. */
-  noticed: Set<string>;
-  /** Whether the user has been told that diagnostics needs the other shape. */
-  noticedDiagnostics?: boolean;
   /** Effective shell mode, after launcher and tool-override checks. */
   shell: boolean;
 }
@@ -74,7 +67,7 @@ export function createNekopiExtension(options: { agentDir?: string;
           }
         }
         state = { loaded, configuredTools,
-          imageMarkers: new Set(), imageBridgeActive: false, noticed: new Set(), shell };
+          imageMarkers: new Set(), imageBridgeActive: false, shell };
         return state;
       })();
       return initialization;
@@ -85,7 +78,6 @@ export function createNekopiExtension(options: { agentDir?: string;
       state = undefined;
       initialization = undefined;
       if (!current) return;
-      await current.lsp?.dispose();
       if (current.imageBridgeActive) await deactivateImageBridge();
       disposeSyntax();
     }
@@ -122,50 +114,7 @@ export function createNekopiExtension(options: { agentDir?: string;
           pi.registerTool({ ...tool, defaultActive: false });
           added.push(tool.name);
         }
-      }
-      // Only native edits can take before/after snapshots on the session's server.
-      if (shell && current.loaded.config.diagnostics.enabled && !current.noticedDiagnostics && ctx.hasUI) {
-        current.noticedDiagnostics = true;
-        ctx.ui.notify("nekopi: diagnostics.enabled attaches to the native edit and write"
-          + " tools. Set nekocli.enabled to false to register them.", "warning");
-      }
-      const wantsDiagnostics = current.loaded.config.languageServers.enabled
-        && current.loaded.config.diagnostics.enabled && !shell;
-      const noticeUntrusted = () => {
-        if (!ctx.hasUI || current.noticed.has("diagnostics:untrusted")) return;
-        current.noticed.add("diagnostics:untrusted");
-        ctx.ui.notify("nekopi: automatic diagnostics are disabled for untrusted projects."
-          + " Trust this project and reload to enable them.", "warning");
-      };
-      const wantsLayer = wantsDiagnostics && ctx.isProjectTrusted();
-      if (wantsDiagnostics && !wantsLayer) noticeUntrusted();
-      if (!wantsLayer && current.lsp) {
-        await current.lsp.dispose();
-        current.lsp = undefined;
-      }
-      if (wantsLayer && !current.lsp) {
-        current.lsp = createSemanticLayer(ctx.cwd,
-          current.loaded.config.languageServers.servers ? { servers: current.loaded.config.languageServers.servers } : {});
-      }
-
-      // Register native wrappers after their diagnostics provider is ready.
-      if (!shell) {
-        const diagnose = wantsLayer ? async (file: string, signal?: AbortSignal) => {
-          // Recheck at use, not just discovery: trust can be revoked before reload.
-          if (state !== current) return undefined;
-          if (!ctx.isProjectTrusted()) {
-            noticeUntrusted();
-            const layer = current.lsp;
-            current.lsp = undefined;
-            await layer?.dispose();
-            return undefined;
-          }
-          return current.lsp?.diagnose(file, signal);
-        } : undefined;
-        const mutations = diagnose
-          ? (await import("./tools/edit/diagnostics.ts")).createDiagnosticMutationTools(ctx.cwd, diagnose)
-          : [createEditRecoveryTool(ctx.cwd)];
-        for (const tool of [...mutations, createReadBufferTool(ctx.cwd)]) {
+        for (const tool of [createEditRecoveryTool(ctx.cwd), createReadBufferTool(ctx.cwd)]) {
           if (isNative(tool.name)) pi.registerTool({ ...tool, defaultActive: false });
         }
       }
@@ -222,9 +171,9 @@ export function createNekopiExtension(options: { agentDir?: string;
 
     pi.on("tool_call", event => {
       if (event.toolName !== "bash" || typeof event.input.timeout !== "number"
-        || event.input.timeout < ANOMALOUS_NATIVE_BASH_TIMEOUT_SECONDS) return;
+        || event.input.timeout <= MAX_NATIVE_BASH_TIMEOUT_SECONDS) return;
       if (!isNativeBash()) return;
-      event.input.timeout = RECOVERY_NATIVE_BASH_TIMEOUT_SECONDS;
+      event.input.timeout = MAX_NATIVE_BASH_TIMEOUT_SECONDS;
     });
 
     pi.on("tool_result", async (event, ctx) => {
@@ -239,24 +188,13 @@ export function createNekopiExtension(options: { agentDir?: string;
       return bridged ? { ...feedback, ...bridged } : feedback;
     });
 
-    pi.on("agent_end", (_event, ctx) => {
-      const current = state;
-      if (!current?.lsp || !ctx.hasUI) return;
-      // Installation hints go to the user, once per language.
-      for (const language of current.lsp.session.missingLanguages) {
-        if (current.noticed.has(language)) continue;
-        current.noticed.add(language);
-        ctx.ui.notify(`nekopi: no ${language} language server found. Run /nekopi lsp.`, "info");
-      }
-    });
-
     pi.registerCommand("nekopi", {
-      description: "Inspect nekopi configuration, language servers, or the effective prompt",
+      description: "Inspect nekopi configuration or the effective prompt",
       async handler(args, ctx) {
         if (!ctx.hasUI) throw new Error("/nekopi requires an interactive or RPC UI. Use 'nekopi inspect' for configuration in a shell.");
         const command = args.trim() || "config";
-        if (!["config", "prompt", "lsp"].includes(command)) {
-          ctx.ui.notify("Usage: /nekopi config|prompt|lsp", "warning");
+        if (!["config", "prompt"].includes(command)) {
+          ctx.ui.notify("Usage: /nekopi config|prompt", "warning");
           return;
         }
         const current = await initialize(ctx);
@@ -269,10 +207,8 @@ export function createNekopiExtension(options: { agentDir?: string;
           }
         }
         const text = command === "prompt" ? previewPersona(ctx.getSystemPrompt(), persona)
-          : command === "lsp" ? renderDoctor(ctx.cwd, await lspDoctor(ctx.cwd, current.loaded.config.languageServers.servers), await installerPath())
           : JSON.stringify(current.loaded, null, 2);
-        const title = command === "lsp" ? "NekoPi language servers" : `NekoPi ${command}`;
-        await ctx.ui.editor(title, text);
+        await ctx.ui.editor(`NekoPi ${command}`, text);
       },
     });
   };

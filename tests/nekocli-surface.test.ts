@@ -1,16 +1,10 @@
 /**
  * The prompt may not advertise anything `nekocli` does not accept.
  *
- * `tests/surface.test.ts` compares prose against tool schemas and exists
- * because the `lsp` guidance once told the model to call `action: "rename"`
- * after `rename` had been removed, charged to every request of every session.
- * The default shape has no schemas to compare against, so this check runs the
- * other way: pull every command, flag and action out of the text the model is
- * sent, and make `nekocli` answer for each one.
- *
- * It fails in both directions on purpose. Prose naming something unimplemented
- * is the defect above. A command implemented but never named is dead code, and
- * this project has retired two tools and two parameters for exactly that.
+ * `tests/surface.test.ts` compares prose against tool schemas. The default shape
+ * has none, so this pulls every command, flag and action out of the text the
+ * model is sent and makes `nekocli` answer for each one. It fails both ways: a
+ * command implemented but never named is dead code.
  */
 import { describe, expect, test } from "bun:test";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
@@ -65,10 +59,7 @@ describe("nekocli surface", () => {
     }
   });
 
-  test("the guidance names only lsp actions the semantic layer answers", () => {
-    // The `rename` defect in general form: a command in the prose that the code
-    // does not have. It caught `lsp` actions drifting from the code; it now
-    // covers every command the prompt names, including after one is retired.
+  test("the guidance names only commands that exist", () => {
     const named = new Set([...NEKOCLI_GUIDANCE.matchAll(/\bnek\s+([a-z]+)/gu)]
       .map(match => match[1]!).filter(name => name !== "help"));
     expect(named.size).toBeGreaterThan(0);
@@ -98,6 +89,8 @@ describe("nekocli surface", () => {
         ["grep", ["ONE", ".", "-i"]],
         ["grep", ["ONE", ".", "--ignore-case"]],
         ["grep", ["one", ".", "-F"]],
+        ["grep", ["one", ".", "-l"]],
+        ["grep", ["one", ".", "-w"]],
         ["grep", ["one", ".", "--fixed"]],
         ["find", ["*.ts", ".", "--limit", "5"]],
         ["read", ["sample.ts", "--lines", "1-2"]],

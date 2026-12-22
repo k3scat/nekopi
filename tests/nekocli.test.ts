@@ -37,7 +37,7 @@ test("read rejects malformed ranges and conflicting selectors before looking up 
   } finally { await rm(root, { recursive: true, force: true }); }
 });
 
-test("one command reaches search, read and the semantic layer", async () => {
+test("one command reaches search, find and read", async () => {
   const root = await workspace({
     "src/m.ts": "export function add(a: number, b: number) {\n  return a + b;\n}\n",
     "src/u.ts": 'import { add } from "./m";\nexport const x = add(1, 2);\n',

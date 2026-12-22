@@ -11,8 +11,6 @@ import {
 import { createSdkFixture } from "./helpers/model-server.ts";
 
 // The default shape sends one tool and reaches the rest through `nekocli`.
-// `lsp` is not in either list: the semantic layer stayed and the tool went,
-// after two batches chose it 0.01 to 0.03 times per run.
 const DEFAULT_TOOLS = ["bash"];
 const SIX_TOOLS = ["bash", "edit", "find", "grep", "read", "write"];
 
@@ -107,12 +105,10 @@ describe("Pi SDK integration", () => {
     } finally { await fixture.cleanup(); }
   });
 
-  test("the six tool shape exposes search, and the semantic layer is no tool of the model's", async () => {
+  test("the six tool shape exposes search", async () => {
     const fixture = await createSdkFixture({ useDefaultSystemPrompt: true, sixTools: true });
     try {
       expect(fixture.session.getActiveToolNames().sort()).toEqual(SIX_TOOLS);
-      expect(fixture.session.getToolDefinition("lsp")).toBeUndefined();
-      expect(fixture.session.getToolDefinition("code_intel")).toBeUndefined();
       fixture.setResponses([context => {
         expect(getCurrentTools(context.messages).map(tool => tool.name).sort()).toEqual(SIX_TOOLS);
         return fauxAssistantMessage("Ready.");
@@ -126,17 +122,13 @@ describe("Pi SDK integration", () => {
   for (const trusted of [false, true]) {
     test(`optional tools follow project trust and preserve native tool hooks (${trusted})`, async () => {
       const fixture = await createSdkFixture({ trusted, sixTools: true,
-        globalConfig: { languageServers: { enabled: true } },
-        projectConfig: { languageServers: { enabled: false } },
         extensions: [pi => { pi.on("tool_call", event => {
           if (event.toolName === "read") return { block: true, reason: "Fixture read restriction." };
         }); }],
       });
       try {
-        // Search always registers, trusted or not, and nothing here is gated on
-        // a language server any more.
+        // Search always registers, trusted or not.
         expect(fixture.session.getActiveToolNames()).toContain("grep");
-        expect(fixture.session.getActiveToolNames()).not.toContain("lsp");
         await writeFile(join(fixture.cwd, "source.txt"), "required source\n");
         fixture.setResponses([
           fauxAssistantMessage([
@@ -168,31 +160,8 @@ describe("Pi SDK integration", () => {
     } finally { await fixture.cleanup(); }
   });
 
-  test("the semantic layer is never a tool, however it is configured", async () => {
-    const fixture = await createSdkFixture({ useDefaultSystemPrompt: true, sixTools: true });
-    try {
-      // Two batches and 450 runs chose it 0.01 to 0.03 times per run for about
-      // 324 tokens on every request, which is 0.37 of a turn per run at the
-      // 12,800 tokens a turn costs. The layer stayed; the tool went.
-      expect(fixture.session.getToolDefinition("lsp")).toBeUndefined();
-      expect(fixture.session.systemPrompt).not.toContain("You have an editor's navigation");
-      for (const enabled of [true, false]) {
-        // The reload reads this file, so it carries the shape as well; without
-        // it the reload would land in the default shape and the assertion below
-        // would be about a different product.
-        await writeFile(join(fixture.agentDir, "nekopi.json"),
-          JSON.stringify({ languageServers: { enabled }, nekocli: { enabled: false } }));
-        await fixture.session.reload();
-        expect(fixture.session.getActiveToolNames().sort()).toEqual(SIX_TOOLS);
-        expect(fixture.session.getToolDefinition("lsp")).toBeUndefined();
-      }
-      expect(fixture.errors).toEqual([]);
-    } finally { await fixture.cleanup(); }
-  });
-
   test("reload preserves disabled optional tools", async () => {
-    const fixture = await createSdkFixture({ sixTools: true,
-      globalConfig: { languageServers: { enabled: false } } });
+    const fixture = await createSdkFixture({ sixTools: true });
     try {
       const native = ["bash", "edit", "read", "write"];
       fixture.session.setActiveToolsByName(native);

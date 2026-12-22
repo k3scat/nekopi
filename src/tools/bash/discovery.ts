@@ -41,13 +41,10 @@ export function wanted(output: string): Want | undefined {
 /**
  * Cyrillic letters read as the Latin ones they stand in for.
  *
- * A measured run typed `\u043d\u0435\u043aocli` and lost seven calls to seven identical
- * "command not found" lines, because nothing in the output distinguishes those
- * three characters from the ones it meant. An edit distance cannot see it
- * either: the two strings differ in three of seven characters.
+ * A mixed-script command name looks identical in "command not found" output, and
+ * edit distance misses it: several characters differ.
  *
- * The readings are transliterations rather than shapes, which is what the
- * observed substitution was: Cyrillic `\u043d` is drawn like `H` but stands in for
+ * The readings are transliterations rather than shapes: Cyrillic `\u043d` is drawn like `H` but stands in for
  * `n`. Where a letter could be read either way the table is not trying to be
  * right in general, because the fold is only ever compared against two known
  * command names and anything else returns no advice. A wrong reading therefore

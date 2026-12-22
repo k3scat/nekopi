@@ -36,7 +36,7 @@ test("documented settings and defaults agree with configuration loading", async 
     const text = await readFile(join(root, "docs/configuration.md"), "utf8");
     const rows = new Map([...text.matchAll(/^\| `([\w.]+)` \| ([^|]+)\|/gmu)]
       .map(match => [match[1]!, match[2]!.trim()]));
-    const expected = ["languageServers.servers"];
+    const expected: string[] = [];
     for (const [section, fields] of Object.entries(config)) {
       for (const [field, value] of Object.entries(fields)) {
         const key = `${section}.${field}`;

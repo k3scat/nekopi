@@ -5,7 +5,7 @@
 [check.yml](../.github/workflows/check.yml) runs on pull requests and pushes to
 `main`. Required checks run lint, build, type checking, offline tests, package
 content checks, and launcher smoke tests on Node 22.19.0 and 24.15.0. A separate
-latest-Pi compatibility job can fail without blocking a release.
+Pi range job runs the oldest and newest supported Pi without blocking a release.
 
 Only a successful push build on `main` can reach the release job. It uses the
 GitHub environment `npm` and semantic-release to calculate a version, create a
@@ -40,7 +40,7 @@ manually.
    Restrict deployments to `main`. Required reviewers are optional.
 2. Allow GitHub Actions to request `contents: write` and `id-token: write` for
    the release job. Other jobs have read-only repository access.
-3. Protect `main` with pull requests and both Node check jobs. The latest-Pi job
+3. Protect `main` with pull requests and both Node check jobs. The Pi range job
    is advisory and must not be required.
 4. If tag rules are enabled, permit the release workflow to create `v*` tags.
 

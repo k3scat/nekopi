@@ -1,6 +1,6 @@
 /** Unified diffs and patch envelopes, with preflight checks before writes. */
 import { execFile } from "node:child_process";
-import { lstat, mkdtemp, readFile, realpath, rm, stat, writeFile } from "node:fs/promises";
+import { copyFile, lstat, mkdtemp, readFile, realpath, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, isAbsolute, join, resolve } from "node:path";
 import { createTwoFilesPatch } from "diff";
@@ -27,7 +27,7 @@ function rawPatchFailure(diff: string, message: string): string {
 }
 
 /** Apply unified diffs directly; envelopes are validated and converted first. */
-export async function applyPatch(cwd: string, diff: string, check = false): Promise<PatchResult> {
+export async function applyPatch(cwd: string, diff: string, check = false, env = process.env): Promise<PatchResult> {
   if (!diff.trim()) throw new Error("patch reads a unified diff on stdin");
   const envelope = envelopeFiles(diff);
   if (envelope) return applyEnvelope(cwd, envelope, check);
@@ -36,30 +36,42 @@ export async function applyPatch(cwd: string, diff: string, check = false): Prom
   try {
     await writeFile(scratch, diff.endsWith("\n") ? diff : `${diff}\n`, "utf8");
 
-    const run = (extra: string[]) => new Promise<[string, string, number]>(done => {
-      execFile("git", ["apply", "--verbose", ...extra, scratch], { cwd, maxBuffer: 8 * 1024 * 1024 },
-        (error, out, err) => done([out, err, error ? Number((error as { code?: number }).code ?? 1) : 0]));
-    });
     // Git writes its verbose report to stderr.
-    const [firstOut, firstErr, firstCode] = await run(check ? ["--check"] : []);
-    if (firstCode === 0) {
-      return { text: check ? `Would apply:\n${changed(firstOut + firstErr)}` : changed(firstOut + firstErr) };
+    const git = (args: string[], extraEnv: NodeJS.ProcessEnv = {}) => new Promise<{ ok: boolean; text: string }>(done => {
+      execFile("git", args, { cwd, env: { ...env, ...extraEnv }, maxBuffer: 8 * 1024 * 1024 },
+        (error, out, err) => done({ ok: !error, text: (out + err).trim() || error?.message || "" }));
+    });
+    const apply = (extra: string[], extraEnv?: NodeJS.ProcessEnv) =>
+      git(["apply", "--verbose", ...extra, scratch], extraEnv);
+
+    const first = await apply(["--check"]);
+    // From a subdirectory, Git skips repository paths outside it and still exits zero.
+    const skipped = [...first.text.matchAll(/^Skipped patch '(.+)'\.$/gmu)].map(match => match[1]!);
+    if (skipped.length) {
+      return { text: `Nothing was applied. Outside the current directory: ${skipped.join(", ")}.`
+        + " Run patch from the repository root.", failed: true };
     }
-    if (check) return { text: rawPatchFailure(diff, firstErr.trim() || firstOut.trim() || "would not apply"),
-      failed: true };
+    if (first.ok) {
+      if (check) return { text: `Would apply:\n${changed(first.text)}` };
+      const applied = await apply([]);
+      return applied.ok ? { text: changed(applied.text) } : { text: applied.text, failed: true };
+    }
+    const failure = { text: rawPatchFailure(diff, first.text), failed: true };
+    if (check) return failure;
     // Preflight --3way: Git may report conflicts even when --check exits zero.
     // Keep --recount last; relaxed hunk boundaries can misread multi-file diffs.
-    const [mergeOut, mergeErr, mergeCode] = await run(["--3way", "--check"]);
-    const mergeConflicts = /\bwith conflicts\b/iu.test(mergeOut + mergeErr);
-    if (mergeCode === 0 && !mergeConflicts) {
-      const [out, error, code] = await run(["--3way"]);
-      if (code === 0) return { text: `${changed(out + error)}\n(applied with a three-way merge; context had moved)` };
+    const merge = await apply(["--3way", "--check"]);
+    if (merge.ok && !/\bwith conflicts\b/iu.test(merge.text)) {
+      // --3way also stages its result; a scratch index keeps the user's staging area as it was.
+      const index = join(directory, "index");
+      await copyFile(resolve(cwd, (await git(["rev-parse", "--git-path", "index"])).text), index);
+      const merged = await apply(["--3way"], { GIT_INDEX_FILE: index });
+      if (merged.ok) return { text: `${changed(merged.text)}\n(applied with a three-way merge; context had moved)` };
     }
-    const [out, error, code] = await run(["--recount"]);
-    if (code === 0) return { text: `${changed(out + error)}\n(applied after recounting the hunk headers)` };
+    const recounted = await apply(["--recount"]);
+    if (recounted.ok) return { text: `${changed(recounted.text)}\n(applied after recounting the hunk headers)` };
     // The initial error retains the failed context; retries often report only index/count issues.
-    return { text: rawPatchFailure(diff, firstErr.trim() || firstOut.trim() || `git apply exited ${firstCode}`),
-      failed: true };
+    return failure;
   } finally {
     await rm(directory, { recursive: true, force: true });
   }
@@ -211,7 +223,9 @@ async function applyEnvelope(cwd: string, files: EnvelopeFile[], check = false):
     return createTwoFilesPatch(file.action === "add" ? "/dev/null" : `a/${file.path}`,
       file.action === "delete" ? "/dev/null" : `b/${file.path}`, planned.before, planned.after);
   }).join("");
-  const applied = await applyPatch(cwd, diff, check);
+  // Envelope paths are relative to cwd; stop Git from resolving them against a parent repository.
+  const applied = await applyPatch(cwd, diff, check,
+    { ...process.env, GIT_CEILING_DIRECTORIES: dirname(await realpath(cwd)) });
   if (applied.failed) return applied;
   const warnings: string[] = [];
   if (!check) {
@@ -232,7 +246,8 @@ async function applyEnvelope(cwd: string, files: EnvelopeFile[], check = false):
 
 /** `git apply --verbose` narrates every step; only the files it touched matter. */
 function changed(out: string): string {
-  const applied = [...out.matchAll(/^Applied patch (.+?) cleanly\.$/gmu)].map(match => match[1]!);
+  // A three-way merge names each file twice, once as `to 'path'`.
+  const applied = [...new Set([...out.matchAll(/^Applied patch (?:to ')?(.+?)'? cleanly\.$/gmu)].map(match => match[1]!))];
   if (applied.length) return `Patched ${applied.length} file(s):\n${applied.join("\n")}`;
   // `--check` applies nothing, so it narrates only what it inspected.
   const checked = [...out.matchAll(/^Checking patch (.+?)\.\.\.$/gmu)].map(match => match[1]!);

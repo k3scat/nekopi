@@ -42,6 +42,18 @@ test("grep accepts ripgrep's -n and maps -A, -B and -C to context", async () => 
   await expect(runNekocli(["grep", "-B", "x", "three"], root)).rejects.toThrow("whole number");
 });
 
+test("grep accepts ripgrep's attached values and combined flags", async () => {
+  const root = await workspace.make({ "a.ts": "one\ntwo\nThree\nfour\nfive\nthreefold\n", "b.md": "three\n" });
+  const grep = async (...args: string[]) => (await runNekocli(["grep", ...args], root)).text;
+  expect(await grep("-C2", "Three", "--glob=*.ts")).toContain("five");
+  expect(await grep("-in", "three", "-g*.ts")).toContain("3: Three");
+  expect(await grep("-iw", "three", "a.ts")).not.toContain("threefold");
+  expect(await grep("-il", "three")).toBe("a.ts\nb.md");
+  expect(await grep("-ethree", "b.md")).toContain("1: three");
+  await expect(grep("-iz", "three")).rejects.toThrow('unknown option "-z"');
+  await expect(grep("--files=x", "three")).rejects.toThrow('unknown option "--files=x"');
+});
+
 test("end of options preserves literal dash-prefixed paths across source commands", async () => {
   const root = await workspace.make({ "--files": "--frozen\n", "-odd.ts": "export const value = 1;\n" });
   expect((await runNekocli(["grep", "-e", "--frozen", "--", "--files"], root)).text).toContain("1: --frozen");

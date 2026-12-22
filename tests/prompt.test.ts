@@ -9,7 +9,6 @@ test("completion rules reach the provider once across requests and reload while 
   let settled = 0;
   const fixture = await createSdkFixture({ loadPackage: true, useDefaultSystemPrompt: true, tools: ["read", "write"],
     sixTools: true,
-    globalConfig: { languageServers: { enabled: false } },
     extensions: [pi => {
       pi.on("before_agent_start", event => {
         event.systemPromptOptions.promptGuidelines.push("Preserve the host output format.");
@@ -102,8 +101,7 @@ test("SDK hosts can disable completion guidance without replacing Pi's default p
 });
 
 test("Pi's own documentation and environment trivia are cut to one line", async () => {
-  const fixture = await createSdkFixture({ useDefaultSystemPrompt: true, tools: ["read", "bash"],
-    globalConfig: { languageServers: { enabled: false } } });
+  const fixture = await createSdkFixture({ useDefaultSystemPrompt: true, tools: ["read", "bash"] });
   try {
     fixture.setResponses([context => {
       const prompt = getCurrentSystemPrompt(context.messages);

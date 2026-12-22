@@ -19,8 +19,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # The floor is what `engines.node` promises; the ceiling is what CI used
-        # to test alone. Both run, so the promise is not an untested claim.
+        # The floor is what `engines.node` promises.
         node: ["22.19.0", "24.15.0"]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -38,13 +37,21 @@ jobs:
       - run: node bin/nekopi.mjs --version
       - run: node bin/nekopi.mjs doctor
 
-  # The peer range accepts any Pi 1.x, so something has to exercise the range
-  # rather than only the pinned version. A break here is Pi's newest release
-  # meeting this extension, which is a warning worth having before a user does.
-  latest-pi:
+  # Both ends of the peer range. Prompt wording and token baselines follow the
+  # pinned Pi, so the floor runs the SDK-facing suites only.
+  pi-range:
+    name: pi-range (${{ matrix.pi }})
     runs-on: ubuntu-latest
     timeout-minutes: 15
-    continue-on-error: true
+    continue-on-error: ${{ matrix.pi == 'latest' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - pi: "1.3.0"
+            check: bun run build && bun run typecheck && bun test tests/integration.test.ts tests/shape.test.ts tests/bash tests/edit tests/read tests/search && bun run smoke
+          - pi: latest
+            check: bun run check
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
@@ -55,9 +62,13 @@ jobs:
           bun-version: 1.2.18
       - name: Ensure ripgrep is installed
         run: command -v rg || (sudo apt-get update && sudo apt-get install --yes ripgrep)
-      - run: bun install --ignore-scripts
-      - run: bun add -d --exact @earendil-works/pi-ai@latest @earendil-works/pi-coding-agent@latest
-      - run: bun run check
+      # Bun keeps the locked Pi while it satisfies the peer range, so pin the peer entries too.
+      - name: Install Pi ${{ matrix.pi }}
+        run: |
+          version=$(npm view @earendil-works/pi-coding-agent@${{ matrix.pi }} version)
+          sed -i -E "s#(\"@earendil-works/pi-[a-z-]+\": )\"[^\"]+\"#\1\"$version\"#" package.json
+          bun install --ignore-scripts
+      - run: ${{ matrix.check }}
 
   release:
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
