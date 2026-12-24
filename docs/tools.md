@@ -16,7 +16,8 @@ nek grep -e '--frozen' README.md
 nek grep -- '--files' README.md
 ```
 
-A regex by default; `-F` / `--fixed` searches literal text. `-i` /
+A regex by default; `-F` / `--fixed` searches literal text. An invalid regex such
+as `func (.*Host` is retried with its brackets taken literally, and says so. `-i` /
 `--ignore-case` ignores case; `-w` matches whole words. Hits are grouped under their
 file path and, when available, their enclosing declaration, as `line: text`. Context
 rows use `-` instead of `:` after the line number.

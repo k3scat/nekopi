@@ -126,6 +126,12 @@ async function searchRoots(cwd: string, paths: readonly string[]): Promise<{ exi
   return { existing, missing };
 }
 
+/** Invalid regexes are mostly code with a stray bracket, so take brackets literally and keep `|` and `.*`. */
+function literalBrackets(pattern: string): string {
+  return pattern.replace(/\\.|\[\[\]|\(\?|[()[\]{}]/gu, found => found.startsWith("\\") ? found
+    : found === "[[]" ? "\\[" : found.replace(/./gu, "\\$&"));
+}
+
 /** How long a redirect on a failed call may take. */
 const REDIRECT_MS = 10_000;
 
@@ -198,20 +204,31 @@ async function dispatch(argv: string[], cwd: string,
     const { existing, missing } = await searchRoots(cwd, paths);
     // Reserve space for the incomplete-scope notice without relaxing the
     // search tool's 50 KiB output cap.
-    const result = await search(cwd, {
-      pattern,
+    const scan = (regex: string, noted: boolean) => search(cwd, {
+      pattern: regex,
       ...(existing.length ? { path: existing.length === 1 ? existing[0] : existing } : {}),
       ...(globs.length ? { glob: globs.length === 1 ? globs[0]! : globs } : {}),
       ...(context === undefined ? {} : { context }),
       ...(limit === undefined ? {} : { limit }),
       ...(files ? { outputMode: "files" as const } : {}), ...(ignoreCase ? { ignoreCase: true } : {}),
       ...(fixed ? { literal: true } : {}), ...(word ? { wordRegexp: true } : {}),
-    }, missing ? { maxOutputBytes: 49 * 1024 } : {}, AbortSignal.timeout(TIMEOUT_MS));
-    let text = textOf(result).replace(
+    }, noted ? { maxOutputBytes: 49 * 1024 } : {}, AbortSignal.timeout(TIMEOUT_MS));
+    let result = await scan(pattern, !!missing), note = "";
+    const invalid = !fixed && result.isError && result.details.errors.some(error => error.includes("regex parse error"));
+    const repaired = invalid ? literalBrackets(pattern) : pattern;
+    if (repaired !== pattern) {
+      const retried = await scan(repaired, true);
+      if (!retried.isError) {
+        result = retried;
+        note = `Invalid regex, so brackets were taken literally: ${repaired.slice(0, 200)}\n`;
+      }
+    }
+    let text = note + textOf(result).replace(
       /(^Incomplete: [^\n]*), or use outputMode: files\.$/mu,
       "$1, or use --files.");
-    if (result.isError && !fixed && result.details.errors.some(error => error.includes("regex parse error"))) {
-      text += "\nUse -F or --fixed for literal text; otherwise escape regex punctuation.";
+    if (invalid && !note) text += "\nUse -F or --fixed for literal text; otherwise escape regex punctuation.";
+    if (!fixed && pattern.includes("\\|") && /^No match/mu.test(text)) {
+      text += "\n\\| matches a literal pipe here. For alternatives, use a|b.";
     }
     if (missing) {
       text = text.replace(/^No matches found\.$/mu, "No matches found in existing paths.");

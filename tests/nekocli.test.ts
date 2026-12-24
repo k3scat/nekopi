@@ -138,11 +138,37 @@ test("grep can search literal punctuation through either fixed flag", async () =
       expect((await run(root, ["grep", "[", "src/search.txt", flag, "--files"])).text)
         .toContain("src/search.txt");
     }
-    const invalid = await run(root, ["grep", "[", "src/search.txt"]);
+    const invalid = await run(root, ["grep", "*x", "src/search.txt"]);
     expect(invalid.failed).toBe(true);
     expect(invalid.text).toContain("regex parse error");
     expect(invalid.text).toContain("Use -F or --fixed for literal text");
     expect((await run(root, ["grep", "[", "src/search.txt", "-F"])).text).toContain("3: [");
+  } finally { await rm(root, { recursive: true, force: true }); }
+}, 30_000);
+
+test("grep reads code with stray brackets as text, keeping the rest of the regex", async () => {
+  const root = await workspace({ "a.go": "func (c *Client) Host() {}\ntype Host struct {}\nmarker <!--[-->\nre (?:x)\n" });
+  try {
+    for (const [pattern, lines] of [["func (.*Host|type Host", [1, 2]], ["<!--[|struct {", [2, 3]], ["<!--[[]", [3]],
+      ["\\(c|(?:", [1, 4]]] as const) {
+      const found = await run(root, ["grep", pattern]);
+      expect(found.failed).toBeUndefined();
+      expect(found.text).toStartWith("Invalid regex, so brackets were taken literally: ");
+      expect([...found.text.matchAll(/^\s+(\d+): /gmu)].map(match => Number(match[1]))).toEqual([...lines]);
+    }
+    expect((await run(root, ["grep", "func (.*Host", "--files"])).text).toContain("a.go");
+    // A valid regex is never rewritten.
+    expect((await run(root, ["grep", "func (.)"])).text).not.toContain("Invalid regex");
+  } finally { await rm(root, { recursive: true, force: true }); }
+}, 30_000);
+
+test("grep explains a GNU-style alternation that found nothing", async () => {
+  const root = await workspace({ "a.txt": "one\ntwo\na|b\n" });
+  try {
+    for (const extra of [[], ["--files"]]) {
+      expect((await run(root, ["grep", "one\\|two", ...extra])).text).toContain("For alternatives, use a|b");
+    }
+    expect((await run(root, ["grep", "a\\|b"])).text).not.toContain("For alternatives");
   } finally { await rm(root, { recursive: true, force: true }); }
 }, 30_000);
 
@@ -236,7 +262,7 @@ test("grep bounds broad results and gives CLI recovery instructions", async () =
     expect(result.text).toContain("use --files.");
     expect(result.text).not.toContain("outputMode: files");
     expect((await run(root, ["grep", "match", "--files"])).text).toContain("src/many.ts");
-    expect((await run(root, ["grep", "[", "src/many.ts"])).failed).toBe(true);
+    expect((await run(root, ["grep", "*x", "src/many.ts"])).failed).toBe(true);
   } finally { await rm(root, { recursive: true, force: true }); }
 }, 30_000);
 
