@@ -254,7 +254,7 @@ export function describe(path: string, unplaced: readonly Unplaced[], unit: "hun
     switch (one.reason) {
       case "empty":
         return `${where}: it has no context to match. Give it a line of surrounding context`
-          + (pins ? `, or a line number in the hunk header, as "@@ 120".` : ", or use write for a new file.");
+          + (pins ? "; a line number alone is not enough." : ", or use write for a new file.");
       case "missing":
         return `${where}: its text is not in the file as whole lines.${one.near ? describeNear(one.near) : ""}`;
       case "indented":

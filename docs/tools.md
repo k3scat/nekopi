@@ -98,7 +98,9 @@ the current directory is refused whole, and recovery never changes what is stage
 
 The `*** Begin Patch` envelope is also accepted, including add/delete operations.
 A unified diff whose `@@` lines have no line counts is treated the same way,
-except that it cannot delete or rename. `@@ 246` pins a hunk to a line in both.
+except that it cannot delete or rename. So is one with no context below a change,
+unless its line numbers are exact: Git would try that hunk only at the end of the
+file. A hunk that only adds lines needs at least one line of context. `@@ 246` pins a hunk to a line in both.
 Envelope hunks match whole lines, allowing for dropped edge whitespace, and are
 placed before changes are written; an unresolved hunk prevents application. A
 repeated hunk is placed by its order beside a certain one, and the result names

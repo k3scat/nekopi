@@ -252,3 +252,53 @@ test("empty-file deletes stay atomic with other envelope changes and dry runs", 
     await expect(readFile(join(cwd, "only.txt"), "utf8")).rejects.toThrow();
   } finally { await rm(cwd, { recursive: true, force: true }); }
 });
+
+test("a hunk with no context below its change goes where it says, not to the end of the file", async () => {
+  const cwd = await mkdtemp(join(tmpdir(), "nekocli-open-ended-"));
+  const before = "a {\n  one\n}\nb {\n  two\n}\nc {\n  three\n}\n";
+  const run = async (hunks: string, check = false) => {
+    await writeFile(join(cwd, "f.txt"), before);
+    const result = await patch(cwd, `--- a/f.txt\n+++ b/f.txt\n${hunks}`, check);
+    return { ...result, after: await readFile(join(cwd, "f.txt"), "utf8") };
+  };
+  try {
+    const brace = before.replace("}\nb", "};\nb");
+    expect((await run("@@ -3 +3 @@\n-}\n+};\n")).after).toBe(brace);
+    expect((await run("@@ -3 +3,2 @@\n }\n+new\n")).after).toBe(before.replace("}\nb", "}\nnew\nb"));
+    expect((await run("@@ -2 +2 @@\n-  one\n+  1\n@@ -8 +8 @@\n-  three\n+  3\n")).after)
+      .toBe(before.replace("one", "1").replace("three", "3"));
+    expect((await run("@@ -5 +4,0 @@\n-  two\n")).after).toBe(before.replace("  two\n", ""));
+    expect((await run("@@ -9 +9,2 @@\n }\n+end\n")).after).toBe(`${before}end\n`);
+
+    const checked = await run("@@ -3 +3 @@\n-}\n+};\n", true);
+    expect(checked.text).toStartWith("Would apply:");
+    expect(checked.after).toBe(before);
+
+    for (const hunk of ["@@ -3,0 +4 @@\n+new\n", "@@ -0,0 +1 @@\n+new\n"]) {
+      const refused = await run(hunk);
+      expect(refused.failed).toBe(true);
+      expect(refused.text).toContain("Give it a line of surrounding context");
+      expect(refused.after).toBe(before);
+    }
+  } finally { await rm(cwd, { recursive: true, force: true }); }
+});
+
+test("an exact diff that ends at the end of a file still applies beside a delete and a rename", async () => {
+  const cwd = await mkdtemp(join(tmpdir(), "nekocli-end-of-file-"));
+  try {
+    git(cwd, "init", "-q");
+    for (const name of ["grow.txt", "gone.txt", "old.txt"]) await writeFile(join(cwd, name), `${name}\n`);
+    await writeFile(join(cwd, "bare.txt"), "bare");
+    git(cwd, "add", ".");
+    git(cwd, "-c", "user.name=Test", "-c", "user.email=test@example.test", "commit", "-qm", "base");
+    await writeFile(join(cwd, "grow.txt"), "grow.txt\nmore\n");
+    await writeFile(join(cwd, "bare.txt"), "bare\n");
+    git(cwd, "rm", "-q", "gone.txt");
+    git(cwd, "mv", "old.txt", "new.txt");
+    const diff = git(cwd, "diff", "-M", "HEAD");
+    git(cwd, "reset", "-q", "--hard");
+    expect((await patch(cwd, diff)).failed).toBeUndefined();
+    git(cwd, "add", "-A");
+    expect(git(cwd, "diff", "--cached", "-M")).toBe(diff);
+  } finally { await rm(cwd, { recursive: true, force: true }); }
+});

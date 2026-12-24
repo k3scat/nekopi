@@ -10,17 +10,38 @@ import { inside, resolveInside, workspaceRelative } from "./workspace-path.ts";
 
 interface PatchResult { text: string; failed?: boolean }
 
-/** Explain the two raw diff syntax mistakes seen in saved failed calls. */
-/** Git needs line counts in every `@@`. A diff without them becomes an envelope, placed by its text. */
-function uncountedAsEnvelope(diff: string): string | undefined {
-  if (!/^@@(?! -\d|@)/mu.test(diff)) return undefined;
+/** Git needs line counts in every `@@`. */
+const uncounted = (diff: string) => /^@@(?! -\d|@)/mu.test(diff);
+
+/**
+ * Whether Git would move a hunk that has no context below its change. It tries such a hunk only at
+ * the end of the file, whatever the header says. A "\ No newline" line shows that it belongs there.
+ */
+async function strays(cwd: string, diff: string): Promise<boolean> {
+  const hunks = diff.replace(/\r\n?/gu, "\n")
+    .matchAll(/^@@ -\d\S* \+(\d\S*) @@.*\n((?:(?!--- .*\n\+\+\+ .*\n@@)(?:[-+ \\].*)?\n)*)/gmu);
+  const open = [...hunks].some(([, after, body]) => after !== "0,0" && !/^\\/mu.test(body!)
+    // `-- ` starts the signature under a mailed patch.
+    && /^[-+](?!- $)/u.test(body!.replace(/\n+$/u, "").split("\n").at(-1)!));
+  if (!open) return false;
+  return new Promise(done => {
+    execFile("git", ["apply", "--check", "--verbose"], { cwd, maxBuffer: 8 * 1024 * 1024 }, (error, _out, report) =>
+      done(!/^Skipped patch /mu.test(report) && (!!error || /^Hunk #\d+ succeeded at /mu.test(report)))).stdin!.end(diff);
+  });
+}
+
+/** Rewrite a unified diff as an envelope, so that its hunks are placed by their text. */
+function asEnvelope(diff: string): string | undefined {
+  const unsupported = "patch can delete or rename a file, or change its mode, only when every hunk in the diff has"
+    + " line counts and a line of context below its change";
+  if (/^(?:(?:old|new|deleted file) mode|rename|copy) /mu.test(diff)) throw new Error(unsupported);
   const body = diff.replace(/\r\n?/gu, "\n").replace(/^(?:diff --git |index |new file mode |\\ ).*\n?/gmu, "")
     .replace(/^--- ([^\t\n]+).*\n\+\+\+ ([^\t\n]+).*\n(@@.*\n)/gmu, (_match, before: string, after: string, hunk: string) => {
       const from = before.trim().replace(/^a\//u, ""), to = after.trim().replace(/^b\//u, "");
       if (from === "/dev/null") return `*** Add File: ${to}\n`;
-      if (from !== to) throw new Error("patch needs line counts in @@ headers to delete or rename a file");
+      if (from !== to) throw new Error(unsupported);
       return `*** Update File: ${to}\n${hunk}`;
-    }).replace(/^\n+|\n+$/gu, "");
+    }).replace(/^[^]*?(?=^\*\*\* )/mu, "").replace(/\n+$/u, "");
   return body.startsWith("*** ") ? `*** Begin Patch\n${body}\n*** End Patch\n` : undefined;
 }
 
@@ -36,19 +57,24 @@ function localHeaders(cwd: string, diff: string): string {
 }
 
 /** Apply unified diffs directly; envelopes are validated and converted first. */
-export async function applyPatch(cwd: string, input: string, check = false, env = process.env): Promise<PatchResult> {
+export async function applyPatch(cwd: string, input: string, check = false): Promise<PatchResult> {
   if (!input.trim()) throw new Error("patch reads a unified diff on stdin");
   let envelope = envelopeFiles(input);
   // Without an opening line, a closing one is a leftover.
-  const diff = envelope ? input : localHeaders(cwd, input.replace(/^\*\*\* End Patch[ \t\r]*\n?/gmu, ""));
-  envelope ??= envelopeFiles(uncountedAsEnvelope(diff) ?? "");
+  const cleaned = envelope ? input : localHeaders(cwd, input.replace(/^\*\*\* End Patch[ \t\r]*\n?/gmu, ""));
+  const diff = cleaned.endsWith("\n") ? cleaned : `${cleaned}\n`;
+  if (!envelope && (uncounted(diff) || await strays(cwd, diff))) envelope = envelopeFiles(asEnvelope(diff) ?? "");
   if (envelope) {
     return applyEnvelope(cwd, envelope.map(file => ({ ...file, path: workspaceRelative(cwd, file.path) })), check);
   }
+  return gitApply(cwd, diff, check);
+}
+
+async function gitApply(cwd: string, diff: string, check: boolean, env = process.env): Promise<PatchResult> {
   const directory = await mkdtemp(join(tmpdir(), "nekocli-patch-"));
   const scratch = join(directory, "input.diff");
   try {
-    await writeFile(scratch, diff.endsWith("\n") ? diff : `${diff}\n`, "utf8");
+    await writeFile(scratch, diff, "utf8");
 
     // Git writes its verbose report to stderr.
     const git = (args: string[], extraEnv: NodeJS.ProcessEnv = {}) => new Promise<{ ok: boolean; text: string }>(done => {
@@ -243,7 +269,7 @@ async function applyEnvelope(cwd: string, files: EnvelopeFile[], check = false):
       file.action === "delete" ? "/dev/null" : `b/${file.path}`, planned.before, planned.after);
   }).join("");
   // Envelope paths are relative to cwd; stop Git from resolving them against a parent repository.
-  const applied = await applyPatch(cwd, diff, check,
+  const applied = await gitApply(cwd, diff, check,
     { ...process.env, GIT_CEILING_DIRECTORIES: dirname(await realpath(cwd)) });
   if (applied.failed) return applied;
   const warnings: string[] = [];
