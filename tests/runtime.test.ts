@@ -48,6 +48,16 @@ async function sources(directory = join(ROOT, "src")): Promise<string[]> {
 }
 
 describe("the shipped source runs under node", () => {
+  test("a reader that closes the pipe early changes neither the output nor the exit code", async () => {
+    const launch = (command: string) => new Promise<{ code: number; stderr: string }>(resolve => {
+      execFile("bash", ["-o", "pipefail", "-c", command], { cwd: ROOT, timeout: 20_000 },
+        (error, _stdout, stderr) => resolve({ code: error ? Number(error.code) : 0, stderr }));
+    });
+    expect(await launch("node bin/nekocli.mjs --help | true")).toEqual({ code: 0, stderr: "" });
+    const empty = "*** Begin Patch\n*** Delete File: absent.txt\n*** End Patch\n";
+    expect(await launch(`printf '${empty}' | node bin/nekocli.mjs patch | true`)).toEqual({ code: 1, stderr: "" });
+  }, 30_000);
+
   test("no module under src/ reaches for a Bun API", async () => {
     const offenders: string[] = [];
     for (const file of await sources()) {

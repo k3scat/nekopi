@@ -15,6 +15,8 @@ if (["patch", "edit", "write"].includes(command) && !["--help", "-h"].includes(f
   input = Buffer.concat(chunks).toString("utf8");
 }
 const { runNekocli } = await import("../dist/nekocli.js");
+// A reader such as `head` may close the pipe early, which is no failure of this command.
+process.stdout.on("error", error => { if (error.code !== "EPIPE") throw error; });
 
 try {
   const result = await runNekocli(process.argv.slice(2), process.cwd(), async () => input);
