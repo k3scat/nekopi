@@ -160,7 +160,8 @@ async function refuseBinary(cwd: string, path: string): Promise<void> {
     const { buffer, bytesRead } = await file.read(Buffer.alloc(8000), 0, 8000, 0);
     const head = buffer.subarray(0, bytesRead);
     if (head.toString("latin1", 0, 5) === "%PDF-") {
-      throw new Error(`${path} is a PDF, which read cannot show. Extract its text with: pdftotext -layout ${shellQuote(path)} -`);
+      throw new Error(`${path} is a PDF, which read cannot show. Extract its text with: pdftotext -layout ${shellQuote(path)} -`
+        + "\nIf that is not installed, ask the user before installing it.");
     }
     if (head.includes(0)) throw new Error(`${path} is a binary file, with no text to show`);
   } finally { await file.close(); }

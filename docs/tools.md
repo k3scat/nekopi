@@ -37,6 +37,10 @@ Explicit file paths can bypass ignore/glob filters. Overlapping roots can
 repeat hits. A missing root makes the result incomplete while retaining hits
 from existing roots.
 
+Unlike `rg`, a search with no match exits zero, so `nek grep ... && nek read ...` runs
+both. So does a regex repaired by taking its brackets literally, which the output says.
+A missing path or a pattern that cannot be repaired exits nonzero.
+
 Limits: 64 paths, 16 glob rules, 0–20 context lines, 100 results by default
 (`--limit N` changes this). Output is capped at 50 KiB; the ripgrep stream at
 8 MiB. Long lines are clipped around matches. Declaration labels are attempted
@@ -79,7 +83,8 @@ C#, C/C++ and shell. Files above 2 MiB are not parsed. Missing grammars remove
 labels and maps; ordinary text operations still work. A map shows at most 48
 symbols and two levels, not every declaration or local variable.
 
-PDFs and other binary files are refused, not printed.
+PDFs and other binary files are refused, not printed. Notebooks print as their JSON
+source, whose line numbers `patch` and `edit` need.
 
 In NekoPi, images are attached as Pi image blocks, not base64 shell output. A heavily
 truncated shell chain can lose an image outside the bridge's first/last 2 MiB
