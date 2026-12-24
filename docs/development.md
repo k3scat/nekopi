@@ -53,7 +53,7 @@ nothing added to the package's runtime dependencies.
 | [patch.ts](../src/tools/patch.ts), [patch/](../src/tools/patch/) | Diff/envelope parsing, hunk placement and Git application |
 | [search.ts](../src/tools/search.ts), [find.ts](../src/tools/find.ts) | ripgrep scans, ignore rules and bounded results |
 | [read/](../src/tools/read/), [syntax/](../src/tools/syntax/) | Snapshots, symbols, ranges and grammar support |
-| [edit.ts](../src/tools/edit.ts) | Match recovery for the native edit tool |
+| [edit.ts](../src/tools/edit.ts), [edit/](../src/tools/edit/) | Match recovery for the native edit tool, and SEARCH/REPLACE blocks for `nek edit` |
 | [bash/](../src/tools/bash/) | Built-in Bash feedback and session bridges |
 | [dashboard-server.ts](../src/dashboard-server.ts), [dashboard/](../src/dashboard/) | `nekopi dashboard`: session parsing, aggregation and the local HTTP server |
 | [dashboard/](../dashboard/) | Dashboard UI: Next.js, Tailwind and shadcn/ui (`components/ui`, vendored from the registry), a static export copied into `dist/dashboard` by the build |

@@ -21,7 +21,7 @@ export const NEKOCLI_GUIDANCE = `Use bash for shell work. Source operations are 
   nek find <glob> [paths...]
   nek read <file> [--lines A-B[,C-D]] [--symbol NAME]
   nek patch [--check]    # diff on stdin, several files; \`&& go test ...\` runs only if it applied
-  nek edit <file>        # [{"oldText": "...", "newText": "..."}] on stdin
+  nek edit <file>        # <<<<<<< SEARCH, =======, >>>>>>> REPLACE blocks on stdin
   nek write <file>       # contents on stdin
   nek --help
 

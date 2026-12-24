@@ -24,7 +24,7 @@ export const COMMANDS: readonly Command[] = [
     note: "--symbol accepts grep declaration labels with a file; without a file, searches bare names" },
   { name: "patch", args: "[--check]", flags: ["--check", "-n", "--dry-run"],
     note: "unified diff on stdin; several files in one call; \"@@ 246\" pins a hunk to a line" },
-  { name: "edit", args: "<file>", note: "[{\"oldText\": \"...\", \"newText\": \"...\"}] on stdin" },
+  { name: "edit", args: "<file>", note: "SEARCH/REPLACE blocks on stdin, or [{\"oldText\": \"...\", \"newText\": \"...\"}]" },
   { name: "write", args: "<file>", note: "contents on stdin" },
 ];
 

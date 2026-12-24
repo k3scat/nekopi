@@ -75,3 +75,51 @@ test("CLI edit refuses absolute, parent and symlink escapes but allows internal 
     expect(await readFile(join(cwd, "local.txt"), "utf8")).toBe("changed\n");
   } finally { await rm(parent, { recursive: true, force: true }); }
 });
+
+const block = (old: string, fresh: string, size = 7) =>
+  `${"<".repeat(size)} SEARCH\n${old}${"=".repeat(size)}\n${fresh}${">".repeat(size)} REPLACE\n`;
+
+test("edit applies SEARCH/REPLACE blocks literally, all or none", async () => {
+  const cwd = await mkdtemp(join(tmpdir(), "nekocli-edit-blocks-"));
+  const file = join(cwd, "a.ts");
+  const edit = (text: string) => runNekocli(["edit", "a.ts"], cwd, async () => text);
+  const source = 'const re = /\\d+"\\n/;\nlet a = 1;\nlet b = 2;\nx();\nx();\n';
+  try {
+    await writeFile(file, source);
+    const refused = async (text: string, why: string) => {
+      const { text: said, failed } = await edit(text);
+      expect(failed).toBe(true);
+      expect(said).toContain(why);
+      expect(await readFile(file, "utf8")).toBe(source);
+    };
+    await refused(block("let a = 1;\n", "let a = 9;\n") + block("let c = 3;\n", "\n"), "block 2: its text is not in the file");
+    await refused(block("x();\n", "y();\n"), "appears 2 times, at line 4, 5. Add neighbouring lines");
+    await refused(block("let a = 1;\nlet b = 2;\n", "\n") + block("let b = 2;\n", "\n"), "two blocks change line 3");
+    await refused(block("let a = 1;\n", "let a = 1;\n"), "already has");
+
+    const { text } = await edit(`${block("let b = 2;\n", "")}\n${block('const re = /\\d+"\\n/;\n', 'const re = /\\w+"\\t$&/;\n')}`);
+    expect(text).toBe("Edited a.ts: 2 block(s) at line 1, 3");
+    expect(await readFile(file, "utf8")).toBe('const re = /\\w+"\\t$&/;\nlet a = 1;\nx();\nx();\n');
+    expect((await edit(block("let a = 1;\n", "let a = (1;\n"))).text).toContain("Syntax check: a.ts:2: 1 new parser error");
+  } finally { await rm(cwd, { recursive: true, force: true }); }
+});
+
+test("edit names the malformed marker, and longer markers carry text that contains the usual ones", async () => {
+  const cwd = await mkdtemp(join(tmpdir(), "nekocli-edit-markers-"));
+  const file = join(cwd, "a.md");
+  const edit = (text: string) => runNekocli(["edit", "a.md"], cwd, async () => text);
+  const conflict = "<<<<<<< HEAD\nours\n=======\ntheirs\n>>>>>>> topic\n";
+  try {
+    await writeFile(file, `Title\n${conflict}`);
+    await expect(edit(block(conflict, "ours\n"))).rejects.toThrow('block 1 has 2 "=======" lines');
+    await expect(edit("<<<<<<< SEARCH\nTitle\n>>>>>>> REPLACE\n")).rejects.toThrow('no "=======" line');
+    await expect(edit("<<<<<<< SEARCH\nTitle\n=======\nNew\n")).rejects.toThrow('no ">>>>>>> REPLACE" line');
+    await expect(edit(`${block("Title\n", "New\n")}stray\n`)).rejects.toThrow('at input line 6, not "stray"');
+    await expect(edit(`a.md\n${block("Title\n", "New\n")}`)).rejects.toThrow('at input line 1, not "a.md"');
+    await expect(runNekocli(["edit", "docs/a.md"], cwd, async () => block("Title\n", "New\n")))
+      .rejects.toThrow("ENOENT: no such file: docs/a.md\nFiles with that name: a.md");
+    expect(await readFile(file, "utf8")).toBe(`Title\n${conflict}`);
+    await edit(block(conflict, "ours\n", 9));
+    expect(await readFile(file, "utf8")).toBe("Title\nours\n");
+  } finally { await rm(cwd, { recursive: true, force: true }); }
+});

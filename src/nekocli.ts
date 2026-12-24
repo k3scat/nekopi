@@ -4,6 +4,7 @@ import { access, writeFile, mkdir, readFile, realpath, stat, lstat, open } from 
 import { dirname, isAbsolute, relative, resolve } from "node:path";
 import { COMMANDS, COMMAND_NAMES, usage, type Command } from "./tools/commands.ts";
 import { applyPatch } from "./tools/patch.ts";
+import { applyBlocks, BLOCK_FORMAT, hasBlocks } from "./tools/edit/blocks.ts";
 import { findFiles } from "./tools/find/core.ts";
 import { search, SEARCH_PATH_LIMIT } from "./tools/search/core.ts";
 import { declarationsOf, describeDeclarations } from "./tools/read/declarations.ts";
@@ -136,6 +137,11 @@ async function nearestPaths(cwd: string, path: string): Promise<string[]> {
     const found = textOf(await findFiles(cwd, { pattern: name, limit: 4 }, {}, AbortSignal.timeout(REDIRECT_MS)));
     return found.split("\n").map(line => line.trim()).filter(line => line && !line.startsWith("No "));
   } catch { return []; }
+}
+
+async function withNearestPaths(cwd: string, path: string, message: string): Promise<string> {
+  const near = await nearestPaths(cwd, path);
+  return near.length ? `${message}\nFiles with that name: ${near.join(", ")}` : message;
 }
 
 export async function runNekocli(argv: string[], cwd = process.cwd(),
@@ -291,9 +297,7 @@ async function dispatch(argv: string[], cwd: string,
         }
       }
       if (!/ENOENT|no such file/u.test(message)) throw error;
-      const near = await nearestPaths(cwd, path);
-      if (!near.length) throw error;
-      throw new Error(`${message}\nFiles with that name: ${near.join(", ")}`, { cause: error });
+      throw new Error(await withNearestPaths(cwd, path, message), { cause: error });
     }
   }
 
@@ -306,21 +310,27 @@ async function dispatch(argv: string[], cwd: string,
   if (command === "edit") {
     positionals(command, rest, 1);
     const [path] = rest;
-    if (!path) throw new Error("edit needs a file, and a JSON array on stdin. nekocli --help");
-    const piped = (await stdin()).trim();
-
-    if (!piped) throw new Error("edit reads [{\"oldText\": \"...\", \"newText\": \"...\"}] on stdin");
+    if (!path) throw new Error("edit needs a file, and SEARCH/REPLACE blocks on stdin. nekocli --help");
+    const piped = await stdin();
+    if (!piped.trim()) throw new Error(`edit reads blocks on stdin:\n${BLOCK_FORMAT}`);
+    const file = await resolveInside(cwd, path);
+    if (!file) {
+      const target = resolve(cwd, path);
+      if (!isAbsolute(path) && inside(resolve(cwd), target) && !await lstat(target).catch(() => undefined)) {
+        throw new Error(await withNearestPaths(cwd, path, `ENOENT: no such file: ${path}`));
+      }
+      throw new Error("edit needs a workspace-relative path to a file inside the workspace");
+    }
+    if (hasBlocks(piped)) return applyBlocks(file, piped);
     let parsed: unknown;
     try { parsed = JSON.parse(piped); }
     catch (error) {
-      throw new Error(`edit could not parse its stdin as JSON: ${(error as Error).message}. Use patch for a unified diff`, { cause: error });
+      throw new Error(`edit could not parse its stdin as JSON: ${(error as Error).message}.`
+        + ` Use patch for a unified diff, or blocks, which need no escaping:\n${BLOCK_FORMAT}`, { cause: error });
     }
     const edits = Array.isArray(parsed) ? parsed : [parsed];
     if (!edits.length || !edits.every(one => typeof one?.oldText === "string" && typeof one?.newText === "string")) {
-      throw new Error("edit needs string oldText and newText in every replacement: [{\"oldText\": \"...\", \"newText\": \"...\"}]");
-    }
-    if (!await resolveInside(cwd, path)) {
-      throw new Error("edit needs a workspace-relative path to a file inside the workspace");
+      throw new Error(`edit needs string oldText and newText in every JSON replacement, or blocks:\n${BLOCK_FORMAT}`);
     }
     const absolute = resolve(cwd, path);
     const { createEditRecoveryTool } = await import("./tools/edit.ts");

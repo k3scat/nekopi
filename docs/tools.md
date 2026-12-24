@@ -105,13 +105,25 @@ A successful patch exits zero. That means the patch applied, not that it is righ
 ## edit and write
 
 ```sh
-printf '%s\n' '[{"oldText":"answer = 41","newText":"answer = 42"}]' | nek edit src/answer.ts
+nek edit src/answer.ts <<'EOF'
+<<<<<<< SEARCH
+export const answer = 41;
+=======
+export const answer = 42;
+>>>>>>> REPLACE
+EOF
 printf '%s\n' 'export const answer = 42;' | nek write src/answer.ts
 ```
 
-`edit` reads JSON replacements from stdin. A match must be usable by Pi's native
-editor; when it is missing or ambiguous, NekoPi adds candidate locations from the
-pre-attempt buffer when possible. It does not choose a candidate or retry.
+`edit` reads one or more SEARCH/REPLACE blocks for one file, with nothing to
+escape. The old text must be whole lines found in exactly one place, allowing for
+dropped edge whitespace; every block applies or none does. An empty replacement
+deletes the lines. If the text itself contains a marker line, lengthen all three
+markers of that block. The syntax comparison above applies here too.
+
+`edit` also accepts `[{"oldText": "...", "newText": "..."}]`, which goes to Pi's
+native editor and can match part of a line. When a match is missing or ambiguous,
+NekoPi adds candidate locations from the pre-attempt buffer when possible.
 Use `patch` for multi-line or multi-file changes.
 
 `write` reads file contents from stdin, creates parents, and **overwrites** an
