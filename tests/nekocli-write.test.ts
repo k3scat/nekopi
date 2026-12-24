@@ -45,7 +45,7 @@ test("edit names the replacement shape it needs instead of crashing on another",
   } finally { await rm(cwd, { recursive: true, force: true }); }
 });
 
-test("CLI edit refuses absolute, parent and symlink escapes but allows internal symlinks", async () => {
+test("CLI edit refuses absolute, parent and symlink escapes but allows paths and symlinks inside", async () => {
   const parent = await mkdtemp(join(tmpdir(), "nekocli-edit-"));
   const cwd = join(parent, "workspace");
   const edit = (path: string) => runNekocli(["edit", path], cwd,
@@ -69,12 +69,55 @@ test("CLI edit refuses absolute, parent and symlink escapes but allows internal 
       expect(await readFile(join(parent, "outside.txt"), "utf8")).toBe("safe\n");
     }
     await writeFile(join(cwd, "local.txt"), "safe\n");
-    await expect(edit(join(cwd, "local.txt"))).rejects.toThrow("inside the workspace");
+    await edit(join(cwd, "local.txt"));
+    expect(await readFile(join(cwd, "local.txt"), "utf8")).toBe("changed\n");
+    await writeFile(join(cwd, "local.txt"), "safe\n");
     await symlink(join(cwd, "local.txt"), join(cwd, "alias.txt"));
     await edit("alias.txt");
     expect(await readFile(join(cwd, "local.txt"), "utf8")).toBe("changed\n");
   } finally { await rm(parent, { recursive: true, force: true }); }
 });
+
+test("every command takes an absolute path inside the workspace and shows it as relative", async () => {
+  const parent = await mkdtemp(join(tmpdir(), "nekocli-absolute-"));
+  const cwd = join(parent, "workspace"), file = join(cwd, "src/a.ts");
+  const run = (args: string[], text = "") => runNekocli(args, cwd, async () => text);
+  const content = () => readFile(file, "utf8");
+  try {
+    await mkdir(join(cwd, "src"), { recursive: true });
+    await symlink(cwd, join(parent, "alias"));
+    for (const path of [file, join(parent, "alias/src/a.ts")]) {
+      await run(["write", path], "export const one = 1;\n");
+      for (const args of [[], ["--symbol", "one"], ["--lines", "1-1"]]) {
+        expect((await run(["read", path, ...args])).text).toStartWith('File "src/a.ts"');
+      }
+      expect((await run(["edit", path], block("export const one = 1;\n", "export const one = 2;\n"))).text).toStartWith("Edited src/a.ts");
+      await run(["edit", path], '[{"oldText":"one = 2","newText":"one = 3"}]');
+      expect((await run(["patch"], `*** Begin Patch\n*** Update File: ${path}\n@@\n-export const one = 3;\n+export const one = 4;\n*** End Patch\n`)).text)
+        .toContain("\nsrc/a.ts: 1 hunk(s)");
+      for (const [from, to, header] of [[4, 5, "@@"], [5, 6, "@@ -1 +1 @@"]] as const) {
+        const body = `${header}\n-export const one = ${from};\n+export const one = ${to};\n`;
+        expect((await run(["patch"], `--- ${path}\n+++ ${path}\n${body}`)).failed).toBeUndefined();
+      }
+      expect(await content()).toBe("export const one = 6;\n");
+    }
+    await run(["patch"], `--- /dev/null\n+++ ${join(cwd, "src/new.ts")}\n@@ -0,0 +1 @@\n+new\n`);
+    expect(await readFile(join(cwd, "src/new.ts"), "utf8")).toBe("new\n");
+
+    const outside = join(parent, "outside.ts");
+    await writeFile(outside, "safe\n");
+    await symlink(parent, join(cwd, "out"));
+    for (const path of [outside, join(cwd, "out/outside.ts")]) {
+      await expect(run(["write", path], "changed\n")).rejects.toThrow("inside the workspace");
+      await expect(run(["edit", path], block("safe\n", "changed\n"))).rejects.toThrow("inside the workspace");
+      for (const header of [`*** Begin Patch\n*** Update File: ${path}\n@@`, `--- ${path}\n+++ ${path}\n@@`, `--- ${path}\n+++ ${path}\n@@ -1 +1 @@`]) {
+        const refused = await run(["patch"], `${header}\n-safe\n+changed\n${header.startsWith("***") ? "*** End Patch\n" : ""}`);
+        expect(refused.failed).toBe(true);
+      }
+      expect(await readFile(outside, "utf8")).toBe("safe\n");
+    }
+  } finally { await rm(parent, { recursive: true, force: true }); }
+}, 30_000);
 
 const block = (old: string, fresh: string, size = 7) =>
   `${"<".repeat(size)} SEARCH\n${old}${"=".repeat(size)}\n${fresh}${">".repeat(size)} REPLACE\n`;

@@ -133,9 +133,12 @@ NekoPi adds candidate locations from the pre-attempt buffer when possible.
 Use `patch` for multi-line or multi-file changes.
 
 `write` reads file contents from stdin, creates parents, and **overwrites** an
-existing regular file. Empty stdin creates an empty file but never erases one. Both commands require workspace-relative paths. `edit`
-rejects paths/symlinks escaping the workspace and native path-expansion tricks;
-`write` refuses file symlinks. These checks do not restrict Bash itself.
+existing regular file. Empty stdin creates an empty file but never erases one.
+
+Paths can be relative or absolute, but `edit`, `write`, `patch` and `read --symbol`
+only accept ones inside the workspace. `edit` rejects symlinks escaping it and native
+path-expansion tricks; `write` refuses file symlinks. These checks do not restrict
+Bash itself.
 
 ## Bash feedback
 

@@ -12,7 +12,7 @@ import { cliRangeLimits } from "./tools/read/cli-budget.ts";
 import { cliText as cliReadText, readSmallText, readTextSelection } from "./tools/read/cli-text.ts";
 import { UNBOUNDED_LINES } from "./tools/read/structure.ts";
 import { imageReadMarker } from "./tools/bash/image-bridge.ts";
-import { inside, resolveInside } from "./tools/workspace-path.ts";
+import { inside, resolveInside, workspaceRelative } from "./tools/workspace-path.ts";
 
 export { envelopeFiles } from "./tools/patch.ts";
 
@@ -260,7 +260,7 @@ async function dispatch(argv: string[], cwd: string,
   if (command === "read") {
     const lines = value("lines"), symbol = value("symbol"), limit = count("limit");
     positionals(command, rest, 1);
-    const [path] = rest;
+    const path = rest[0] && workspaceRelative(cwd, rest[0]);
     if (lines !== undefined && symbol !== undefined) {
       throw new Error("--lines and --symbol select source differently; use one of them");
     }
@@ -338,7 +338,7 @@ async function dispatch(argv: string[], cwd: string,
 
   if (command === "edit") {
     positionals(command, rest, 1);
-    const [path] = rest;
+    const path = rest[0] && workspaceRelative(cwd, rest[0]);
     if (!path) throw new Error("edit needs a file, and SEARCH/REPLACE blocks on stdin. nekocli --help");
     const piped = await stdin();
     if (!piped.trim()) throw new Error(`edit reads blocks on stdin:\n${BLOCK_FORMAT}`);
@@ -348,7 +348,7 @@ async function dispatch(argv: string[], cwd: string,
       if (!isAbsolute(path) && inside(resolve(cwd), target) && !await lstat(target).catch(() => undefined)) {
         throw new Error(await withNearestPaths(cwd, path, `ENOENT: no such file: ${path}`));
       }
-      throw new Error("edit needs a workspace-relative path to a file inside the workspace");
+      throw new Error("edit needs a path to a file inside the workspace");
     }
     if (hasBlocks(piped)) return applyBlocks(file, piped);
     let parsed: unknown;
@@ -379,14 +379,14 @@ async function dispatch(argv: string[], cwd: string,
 
   if (command === "write") {
     positionals(command, rest, 1);
-    const [path] = rest;
+    const path = rest[0] && workspaceRelative(cwd, rest[0]);
     if (!path) throw new Error("write needs a file, and its contents on stdin. nekocli --help");
     // `resolveInside` resolves symlinks, which a file being created does not
     // have yet, so the containment check is on the resolved parent instead.
     const root = await realpath(resolve(cwd));
     const target = resolve(root, path);
     if (isAbsolute(path) || !inside(root, target)) {
-      throw new Error("write needs a workspace-relative path inside the workspace");
+      throw new Error("write needs a path inside the workspace");
     }
     const contents = await stdin();
     // A producer that failed upstream pipes nothing; do not let it erase the file.

@@ -6,7 +6,7 @@ import { dirname, isAbsolute, join, resolve } from "node:path";
 import { createTwoFilesPatch } from "diff";
 import { describe as describeUnplaced, describeGuesses, placeHunks, splice, type PlacementHunk } from "./patch/placement.ts";
 import { syntaxWarning } from "./syntax/regression.ts";
-import { inside, resolveInside } from "./workspace-path.ts";
+import { inside, resolveInside, workspaceRelative } from "./workspace-path.ts";
 
 interface PatchResult { text: string; failed?: boolean }
 
@@ -24,14 +24,27 @@ function uncountedAsEnvelope(diff: string): string | undefined {
   return body.startsWith("*** ") ? `*** Begin Patch\n${body}\n*** End Patch\n` : undefined;
 }
 
+/** Git reads diff paths as relative, so shorten absolute ones that point inside the workspace. */
+function localHeaders(cwd: string, diff: string): string {
+  const local = (path: string) => workspaceRelative(cwd, path);
+  return diff.replace(/^--- (?:a\/)?(\/[^\t\r\n]+)(.*\r?\n)\+\+\+ (?:b\/)?(\/[^\t\r\n]+)(.*\r?\n)(?=@@)/gmu,
+    (match, before: string, middle: string, after: string, end: string) => {
+      const from = local(before), to = local(after);
+      if (from === before && to === after) return match;
+      return `--- ${from === before ? before : `a/${from}`}${middle}+++ ${to === after ? after : `b/${to}`}${end}`;
+    });
+}
+
 /** Apply unified diffs directly; envelopes are validated and converted first. */
 export async function applyPatch(cwd: string, input: string, check = false, env = process.env): Promise<PatchResult> {
   if (!input.trim()) throw new Error("patch reads a unified diff on stdin");
   let envelope = envelopeFiles(input);
   // Without an opening line, a closing one is a leftover.
-  const diff = envelope ? input : input.replace(/^\*\*\* End Patch[ \t\r]*\n?/gmu, "");
+  const diff = envelope ? input : localHeaders(cwd, input.replace(/^\*\*\* End Patch[ \t\r]*\n?/gmu, ""));
   envelope ??= envelopeFiles(uncountedAsEnvelope(diff) ?? "");
-  if (envelope) return applyEnvelope(cwd, envelope, check);
+  if (envelope) {
+    return applyEnvelope(cwd, envelope.map(file => ({ ...file, path: workspaceRelative(cwd, file.path) })), check);
+  }
   const directory = await mkdtemp(join(tmpdir(), "nekocli-patch-"));
   const scratch = join(directory, "input.diff");
   try {

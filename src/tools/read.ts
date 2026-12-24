@@ -9,7 +9,7 @@ import { resolveInside } from "./workspace-path.ts";
 /** Resolve a declaration name to its source range inside the workspace. */
 async function resolveSymbol(cwd: string, requested: string, symbol: string) {
   const file = await resolveInside(cwd, requested);
-  if (!file) throw new Error("symbol requires a workspace-relative path inside the workspace.");
+  if (!file) throw new Error("symbol requires a path inside the workspace.");
   return symbolRanges(file.absolute, file.display, symbol);
 }
 
