@@ -95,15 +95,15 @@
       "piVersion": "1.11.0",
       "shape": "default",
       "systemPrompt": {
-        "total": 513,
+        "total": 497,
         "pi": 486,
-        "nekopi": 27,
+        "nekopi": 11,
         "sections": [
           {
             "name": "nekocli",
             "pi": 0,
-            "nekopi": 284,
-            "total": 284
+            "nekopi": 268,
+            "total": 268
           },
           {
             "name": "model",
@@ -157,7 +157,7 @@
           }
         ]
       },
-      "total": 614
+      "total": 598
     }
   }
 }
