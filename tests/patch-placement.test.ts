@@ -6,7 +6,13 @@
  * handles a hunk when its placement would be a guess.
  */
 import { describe as group, expect, test } from "bun:test";
-import { describe, describeGuesses, lineAt, occurrencesOf, placeAnyEnding, placeHunks, splice } from "../src/tools/patch/placement.ts";
+import { describe, describeGuesses, placeHunks, splice, type PlacementHunk } from "../src/tools/patch/placement.ts";
+
+/** The file after its hunks, or why the first unplaced one has no place. */
+function applied(source: string, ...hunks: PlacementHunk[]): string {
+  const { placed, unplaced } = placeHunks(source, hunks);
+  return placed ? splice(source, placed) : unplaced[0]!.reason;
+}
 
 /** The shape 96 of 111 recorded failures had: a unique anchor, then a brace. */
 const GO = `package shared
@@ -46,15 +52,29 @@ group("placing a hunk the dialect gives no line number", () => {
   test("a whole-line match is preferred over a match inside a line", () => {
     // "}" occurs inside "\t}" too. A diff hunk is whole lines, so only the
     // unindented braces are candidates.
-    const lines = occurrencesOf(GO, '}').map(at => lineAt(GO, at));
-    expect(lines).toEqual([9, 13]);
+    const { unplaced } = placeHunks(GO, [{ oldText: "}", newText: "}" }]);
+    expect(unplaced[0]!.lines).toEqual([9, 13]);
   });
 
   test("a hunk whose leading whitespace was dropped still matches", () => {
     // Line alignment must not regress this: the model writes `return "x"`
     // where the file has a tab in front of it, and that used to apply.
-    const found = occurrencesOf(GO, 'return "x"');
-    expect(found.length).toBe(1);
+    expect(applied(GO, { oldText: 'return "x"', newText: 'return "y"' })).toBe(GO.replace('"x"', '"y"'));
+  });
+
+  test("dropped indentation is restored once, and never guessed for further lines", () => {
+    const source = "if x:\n    return 1\n";
+    expect(applied(source, { oldText: "return 1", newText: "    return 2" })).toBe("if x:\n    return 2\n");
+    expect(applied(source, { oldText: "return 1", newText: "y = 2\nreturn y" })).toBe("indented");
+    expect(applied(source, { oldText: "return 1", newText: "    y = 2\n    return y" }))
+      .toBe("if x:\n    y = 2\n    return y\n");
+  });
+
+  test("deleting lines takes their line breaks, and one blank line is not a deletion", () => {
+    const source = "one\ntwo\nthree\n";
+    expect(applied(source, { oldText: "two" })).toBe("one\nthree\n");
+    expect(applied(source, { oldText: "two", newText: "" })).toBe("one\n\nthree\n");
+    expect(applied("one\ntwo", { oldText: "two" })).toBe("one\n");
   });
 
   test("a match inside a line is not a place for a hunk", () => {
@@ -67,8 +87,10 @@ group("placing a hunk the dialect gives no line number", () => {
   });
 
   test("blank context at a hunk's edge may be missing from the file", () => {
-    expect(occurrencesOf("a\nb\nc\n", "b\n")).toEqual([2]);
-    expect(occurrencesOf("a\nb\nc\n", "\nb")).toEqual([1]);
+    expect(applied("a\nb\nc\n", { oldText: "b\n", newText: "B\n" })).toBe("a\nB\nc\n");
+    expect(applied("a\nb\nc\n", { oldText: "\nb", newText: "\nB" })).toBe("a\nB\nc\n");
+    // Only the old side has it, so dropping it would join two lines.
+    expect(applied("a\nb\nc\n", { oldText: "b\n", newText: "B" })).toBe("missing");
   });
 
   test("a hunk placed by order alone names the other lines that fitted", () => {
@@ -163,8 +185,14 @@ group("placing a hunk the dialect gives no line number", () => {
     const source = "one\ntwo\nthree\n";
     const { unplaced } = placeHunks(source, [{ oldText: "one\ntwo\nNOPE", newText: "x" }]);
     expect(unplaced[0]!.reason).toBe("missing");
-    expect(unplaced[0]!.near).toEqual({ line: 1, matched: 2, of: 3 });
+    expect(unplaced[0]!.near).toEqual({ line: 1, from: 1, matched: 2, of: 3, differs: { line: 3, text: "three" } });
     expect(describe("f.txt", unplaced)[0]).toContain("first 2 of 3 lines match at line 1");
+    expect(describe("f.txt", unplaced)[0]).toContain('Line 3 differs; the file has "three"');
+  });
+
+  test("a hunk wrong on its first line is told where the rest is", () => {
+    const { unplaced } = placeHunks("one\ntwo\nthree\n", [{ oldText: "NOPE\ntwo\nthree", newText: "x" }]);
+    expect(describe("f.txt", unplaced)[0]).toContain('lines 2-3 of 3 match at line 2. Line 1 differs; the file has "one"');
   });
 
   test("every unplaceable hunk is reported, not only the first", () => {
@@ -212,26 +240,14 @@ group("placing a hunk the dialect gives no line number", () => {
     expect(unplaced[0]!.reason).toBe("missing");
   });
 
-  test("a CRLF file places a single line hunk, and a multi-line one on the second pass", () => {
-    // The envelope parser normalizes its own text to LF while the source is
-    // read as it is, so on a CRLF file every joining newline of a multi-line
-    // hunk is wrong. A second pass converts the hunk rather than the file.
+  test("a CRLF file keeps its line endings, whatever the hunk's shape", () => {
     const source = "a\r\nTARGET\r\nb\r\n";
-    const { placed } = placeHunks(source, [{ oldText: "TARGET", newText: "X" }]);
-    expect(placed!.map(one => one.line)).toEqual([2]);
-    expect(splice(source, placed!)).toBe("a\r\nX\r\nb\r\n");
-    const multi = placeAnyEnding(source, [{ oldText: "TARGET\nb", newText: "X\nY" }]);
-    expect(multi.unplaced).toEqual([]);
-    expect(splice(source, multi.placed!)).toBe("a\r\nX\r\nY\r\n");
-  });
-
-  test("an LF file is untouched by the second pass, and a failure still reports once", () => {
-    const source = "a\nb\nc\n";
-    const { placed } = placeAnyEnding(source, [{ oldText: "b\nc", newText: "B\nC" }]);
-    expect(splice(source, placed!)).toBe("a\nB\nC\n");
-    const absent = placeAnyEnding("a\r\nb\r\n", [{ oldText: "zzz", newText: "q" }]);
-    expect(absent.unplaced).toHaveLength(1);
-    expect(absent.unplaced[0]!.reason).toBe("missing");
+    expect(applied(source, { oldText: "TARGET", newText: "X" })).toBe("a\r\nX\r\nb\r\n");
+    expect(applied(source, { oldText: "TARGET", newText: "X\nY" })).toBe("a\r\nX\r\nY\r\nb\r\n");
+    expect(applied(source, { oldText: "TARGET\nb", newText: "X\nY" })).toBe("a\r\nX\r\nY\r\n");
+    expect(applied(source, { oldText: "TARGET" })).toBe("a\r\nb\r\n");
+    // An indented brace is no whole-line match here either.
+    expect(applied("x {\r\n\t}\r\n}\r\n", { oldText: "}", newText: "};" })).toBe("x {\r\n\t}\r\n};\r\n");
   });
 
   test("splicing several hunks of one file keeps every byte between them", () => {

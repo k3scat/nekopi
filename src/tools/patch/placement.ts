@@ -1,5 +1,5 @@
 /**
- * Place context-only hunks on full-line boundaries in source order.
+ * Place context-only hunks on whole lines in source order.
  * A unique or explicitly positioned anchor disambiguates repeated text;
  * report every placement so an unintended match remains visible.
  */
@@ -11,7 +11,8 @@ const MAX_SHOWN = 6;
 
 export interface PlacementHunk {
   oldText: string;
-  newText: string;
+  /** Absent when the hunk only deletes; an empty string is one blank line. */
+  newText?: string;
   /** A line number the model wrote in the hunk header, if it wrote one. */
   atLine?: number;
 }
@@ -27,78 +28,117 @@ export interface Placed {
 
 export interface Unplaced {
   index: number;
-  reason: "missing" | "ambiguous" | "empty" | "crowded";
+  reason: "missing" | "ambiguous" | "empty" | "crowded" | "indented";
   /** Total occurrences found, which can exceed the lines shown. */
   count: number;
   lines: number[];
-  /** For a hunk whose text is absent, where its leading lines still match. */
-  near?: { line: number; matched: number; of: number };
+  /** For absent text, the longest run of its lines that is in the file, and the file's line beside it. */
+  near?: { line: number; from: number; matched: number; of: number; differs?: { line: number; text: string } };
 }
 
 export interface Placement { placed?: Placed[]; unplaced: Unplaced[] }
 
-/** The 1-based line a byte offset falls on. */
-export function lineAt(source: string, offset: number): number {
-  let line = 1;
-  for (let at = 0; at < offset; at++) if (source.charCodeAt(at) === 10) line++;
-  return line;
-}
+/** One source line by offset: its text ends at `stop`, its line break at `next`. */
+interface Line { start: number; stop: number; next: number; text: string }
 
-/** Whether a match shares its first and last lines with nothing but whitespace. */
-function fillsItsLines(source: string, needle: string, at: number): boolean {
-  const after = at + needle.length, end = source.indexOf("\n", after);
-  return (/^\r?\n/u.test(needle) || !source.slice(source.lastIndexOf("\n", at - 1) + 1, at).trim())
-    && (needle.endsWith("\n") || !source.slice(after, end === -1 ? undefined : end).trim());
-}
+/** A hunk as lines, with the index of every source line it could start on. */
+interface Sought { old: string[]; fresh: string[]; places: number[]; atLine?: number }
 
-/**
- * Where a hunk's text sits in the file, preferring whole lines.
- *
- * A diff hunk is a run of whole lines, so a match that starts or ends inside
- * one is not what it means. Models do drop a hunk's edge whitespace, so a match
- * that differs from whole lines only by that is accepted when none is exact.
- */
-export function occurrencesOf(source: string, needle: string): number[] {
-  if (!needle) return [];
-  const aligned: number[] = [], loose: number[] = [];
-  for (let at = source.indexOf(needle); at !== -1; at = source.indexOf(needle, at + 1)) {
-    if (fillsItsLines(source, needle, at)) loose.push(at);
-    const after = at + needle.length;
-    if ((at === 0 || source.charCodeAt(at - 1) === 10)
-      && (after === source.length || source.charCodeAt(after) === 10)) aligned.push(at);
+function linesOf(source: string): Line[] {
+  const lines: Line[] = [];
+  for (let start = source.startsWith("\uFEFF") ? 1 : 0; ;) {
+    const newline = source.indexOf("\n", start);
+    const next = newline === -1 ? source.length : newline + 1;
+    const stop = newline === -1 ? next : newline > start && source[newline - 1] === "\r" ? newline - 1 : newline;
+    lines.push({ start, stop, next, text: source.slice(start, stop) });
+    if (newline === -1) return lines;
+    start = next;
   }
-  return aligned.length ? aligned : loose;
 }
 
-/**
- * Where a hunk's leading lines stop matching the file.
- *
- * A multi-line hunk usually fails on one of its lines rather than all of them,
- * so the longest leading run that occurs exactly once names the place to look,
- * and the line that differs is the one after it.
- */
-function nearMiss(source: string, oldText: string): Unplaced["near"] | undefined {
-  const lines = oldText.split("\n");
-  if (lines.length < 2) return undefined;
-  for (let run = lines.length - 1; run >= 1; run--) {
-    const lead = lines.slice(0, run).join("\n");
-    if (!lead.trim()) continue;
-    const found = occurrencesOf(source, lead);
-    if (found.length === 1) return { line: lineAt(source, found[0]!), matched: run, of: lines.length };
+/** Whether a hunk line is this source line, apart from whitespace dropped at the hunk's edges. */
+function fits(text: string, wanted: string, first: boolean, last: boolean): boolean {
+  const at = text.indexOf(wanted);
+  if (at === -1) return false;
+  const before = text.slice(0, at), after = text.slice(at + wanted.length);
+  return (!before || first && !before.trim()) && (!after || last && !after.trim());
+}
+
+/** Where a run of hunk lines starts. Loose matches count only when no exact one exists. */
+function occurrences(lines: readonly Line[], wanted: readonly string[]): number[] {
+  const starts = (same: (text: string, want: string, index: number) => boolean) => {
+    const found: number[] = [];
+    for (let at = 0; at + wanted.length <= lines.length; at++) {
+      if (wanted.every((want, index) => same(lines[at + index]!.text, want, index))) found.push(at);
+    }
+    return found;
+  };
+  const exact = starts((text, want) => text === want);
+  return exact.length ? exact
+    : starts((text, want, index) => fits(text, want, index === 0, index === wanted.length - 1));
+}
+
+function seek(lines: readonly Line[], hunk: PlacementHunk): Sought {
+  const old = hunk.oldText ? hunk.oldText.split("\n") : [];
+  const fresh = hunk.newText === undefined ? [] : hunk.newText.split("\n");
+  let places = old.length ? occurrences(lines, old) : [];
+  // Models add blank context that the file lacks. Both sides carry it, so it can go.
+  for (const edge of ["pop", "shift"] as const) {
+    const at = edge === "pop" ? -1 : 0;
+    while (!places.length && old.length > 1 && old.at(at) === "" && fresh.at(at) === "") {
+      old[edge](); fresh[edge]();
+      places = occurrences(lines, old);
+    }
   }
-  return undefined;
+  return { old, fresh, places, ...(hunk.atLine === undefined ? {} : { atLine: hunk.atLine }) };
 }
 
-const unplaceable = (source: string, hunks: readonly PlacementHunk[], index: number,
-  candidates: number[], reason: Unplaced["reason"]): Unplaced => {
-  if (!hunks[index]!.oldText) return { index, reason: "empty", count: 0, lines: [] };
-  if (!candidates.length) {
-    const near = nearMiss(source, hunks[index]!.oldText);
+/** The longest run of a hunk's lines found in the file, if no other run is as long. */
+function nearMiss(lines: readonly Line[], old: readonly string[]): Unplaced["near"] | undefined {
+  let best: { from: number; at: number; matched: number } | undefined, tied = false;
+  for (let from = 0; from < old.length; from++) {
+    for (let at = 0; at < lines.length; at++) {
+      if (lines[at]!.text !== old[from] || from && at && lines[at - 1]!.text === old[from - 1]) continue;
+      let matched = 1;
+      while (from + matched < old.length && lines[at + matched]?.text === old[from + matched]) matched++;
+      if (matched < (best?.matched ?? 1) || !old.slice(from, from + matched).some(text => text.trim())) continue;
+      tied = matched === best?.matched;
+      best = { from, at, matched };
+    }
+  }
+  if (!best || tied) return undefined;
+  const { from, at, matched } = best;
+  const beside = from + matched < old.length ? at + matched : at - 1;
+  const text = lines[beside]?.text;
+  return { line: at + 1, from: from + 1, matched, of: old.length,
+    ...(text === undefined ? {} : { differs: { line: beside + 1, text } }) };
+}
+
+function unplaceable(lines: readonly Line[], hunk: Sought, index: number, reason: Unplaced["reason"]): Unplaced {
+  if (!hunk.old.length) return { index, reason: "empty", count: 0, lines: [] };
+  if (!hunk.places.length) {
+    const near = nearMiss(lines, hunk.old);
     return { index, reason: "missing", count: 0, lines: [], ...(near ? { near } : {}) };
   }
-  return { index, reason, count: candidates.length,
-    lines: candidates.slice(0, MAX_SHOWN).map(at => lineAt(source, at)) };
-};
+  return { index, reason, count: hunk.places.length, lines: hunk.places.slice(0, MAX_SHOWN).map(at => at + 1) };
+}
+
+/** The edit a hunk makes at a line, or nothing when its new lines' indentation is unclear. */
+function editAt(source: string, lines: readonly Line[], { old, fresh }: Sought, at: number): Placed | undefined {
+  const first = lines[at]!, last = lines[at + old.length - 1]!;
+  if (!fresh.length) return { start: first.start, end: last.next, line: at + 1, newText: "" };
+  const indent = first.text.slice(0, first.text.indexOf(old[0]!));
+  const dropped = !!indent && !fresh[0]!.startsWith(indent);
+  // Later old lines matched with their indentation, so later new lines have theirs. One old line proves nothing.
+  if (dropped && old.length === 1 && fresh.slice(1).some(text => text.trim())) return undefined;
+  const broken = first.next > first.stop ? first : lines[0]!;
+  return {
+    start: first.start + (dropped ? indent.length : 0),
+    end: last.start + last.text.indexOf(old.at(-1)!) + old.at(-1)!.length,
+    line: at + 1,
+    newText: fresh.join(source.slice(broken.stop, broken.next) || "\n"),
+  };
+}
 
 /**
  * Place every hunk of one file, or report each one that cannot be placed.
@@ -109,108 +149,75 @@ const unplaceable = (source: string, hunks: readonly PlacementHunk[], index: num
  * the ones that precede the first of them. A run with no certain hunk anywhere
  * in the file is reported rather than guessed at.
  */
-export function placeHunks(source: string, hunks: readonly PlacementHunk[]): Placement {
-  const all = hunks.map(hunk => occurrencesOf(source, hunk.oldText));
-  const chosen: Array<number | undefined> = hunks.map(() => undefined);
-  const end = (index: number, at: number) => at + hunks[index]!.oldText.length;
-
-  hunks.forEach((hunk, index) => {
-    if (hunk.atLine === undefined) return;
-    // Nearest to the stated line, and only when one occurrence is strictly
-    // nearest. Two occurrences the same distance away say the number was not
-    // enough to choose, and guessing between them is what this avoids.
-    const near = all[index]!.map(at => ({ at, away: Math.abs(lineAt(source, at) - hunk.atLine!) }))
-      .filter(one => one.away <= ANCHOR_TOLERANCE)
-      .sort((left, right) => left.away - right.away);
-    if (near.length === 1 || (near.length > 1 && near[0]!.away < near[1]!.away)) chosen[index] = near[0]!.at;
-  });
-  hunks.forEach((_hunk, index) => {
-    if (chosen[index] === undefined && all[index]!.length === 1) chosen[index] = all[index]![0];
-  });
-
-  // Exact or numbered matches do not depend on hunk order. Models sometimes
-  // list two disjoint edits in reverse order; sort those certain locations
-  // before splicing, while still refusing edits that claim the same bytes.
-  if (hunks.length && chosen.every(at => at !== undefined)) {
-    const located = hunks.map((hunk, index) => ({
-      index, start: chosen[index]!, end: end(index, chosen[index]!),
-      line: lineAt(source, chosen[index]!), newText: hunk.newText,
-    })).sort((left, right) => left.start - right.start);
-    for (let index = 1; index < located.length; index++) {
-      if (located[index]!.start < located[index - 1]!.end) {
-        const one = located[index]!;
-        return { unplaced: [{ index: one.index, reason: "crowded", count: 1, lines: [one.line] }] };
-      }
+export function placeHunks(source: string, input: readonly PlacementHunk[]): Placement {
+  const lines = linesOf(source);
+  const hunks = input.map(hunk => seek(lines, hunk));
+  const chosen = hunks.map(({ places, atLine }) => {
+    if (atLine !== undefined) {
+      // Nearest to the stated line, and only when one occurrence is strictly
+      // nearest. Two occurrences the same distance away say the number was not
+      // enough to choose, and guessing between them is what this avoids.
+      const near = places.map(at => ({ at, away: Math.abs(at + 1 - atLine) }))
+        .filter(one => one.away <= ANCHOR_TOLERANCE)
+        .sort((left, right) => left.away - right.away);
+      if (near.length === 1 || near.length > 1 && near[0]!.away < near[1]!.away) return near[0]!.at;
     }
-    return { placed: located.map(({ index: _index, ...one }) => one), unplaced: [] };
-  }
-
+    return places.length === 1 ? places[0] : undefined;
+  });
+  const end = (index: number, at: number) => at + hunks[index]!.old.length;
   const certain = chosen.map(at => at !== undefined);
-  const failed = new Map<number, Unplaced>();
-  if (!chosen.some(at => at !== undefined)) {
+
+  if (hunks.length && !certain.includes(true)) {
     // Nothing in the file is certain, so there is no anchor to read the order
     // against. Report the first hunk that needs one.
-    const index = chosen.findIndex((at, where) => at === undefined && !!hunks[where]!.oldText);
-    const first = index === -1 ? 0 : index;
-    return { unplaced: [unplaceable(source, hunks, first, all[first]!, "ambiguous")] };
+    const first = Math.max(0, hunks.findIndex(hunk => hunk.old.length));
+    return { unplaced: [unplaceable(lines, hunks[first]!, first, "ambiguous")] };
   }
 
+  const failed = new Map<number, Unplaced>();
+  const boundary = (index: number) => chosen.slice(index + 1).find(at => at !== undefined) ?? lines.length;
   // Forwards from each certain hunk, then backwards from the first one.
   for (let index = 0; index < hunks.length; index++) {
     if (chosen[index] !== undefined) continue;
-    let lower = 0, hasAnchorAbove = false;
-    for (let above = index - 1; above >= 0; above--) {
-      const at = chosen[above];
-      if (at !== undefined) { lower = end(above, at); hasAnchorAbove = true; break; }
-    }
-    if (!hasAnchorAbove) continue; // Handled by the backward pass.
-    let upper = source.length;
-    for (let below = index + 1; below < hunks.length; below++) {
-      const at = chosen[below];
-      if (at !== undefined) { upper = at; break; }
-    }
-    const feasible = all[index]!.filter(at => at >= lower && end(index, at) <= upper);
-    if (!feasible.length) {
-      failed.set(index, unplaceable(source, hunks, index, all[index]!, "crowded"));
-      continue;
-    }
-    chosen[index] = feasible[0];
+    const above = chosen.findLastIndex((at, where) => where < index && at !== undefined);
+    if (above === -1) continue; // Handled by the backward pass.
+    const upper = boundary(index);
+    chosen[index] = hunks[index]!.places.find(at => at >= end(above, chosen[above]!) && end(index, at) <= upper);
+    if (chosen[index] === undefined) failed.set(index, unplaceable(lines, hunks[index]!, index, "crowded"));
   }
   for (let index = hunks.length - 1; index >= 0; index--) {
     if (chosen[index] !== undefined || failed.has(index)) continue;
-    let upper = source.length;
-    for (let below = index + 1; below < hunks.length; below++) {
-      const at = chosen[below];
-      if (at !== undefined) { upper = at; break; }
-    }
-    const feasible = all[index]!.filter(at => end(index, at) <= upper);
-    if (!feasible.length) {
-      failed.set(index, unplaceable(source, hunks, index, all[index]!, "crowded"));
-      continue;
-    }
-    chosen[index] = feasible[feasible.length - 1];
+    const upper = boundary(index);
+    chosen[index] = hunks[index]!.places.findLast(at => end(index, at) <= upper);
+    if (chosen[index] === undefined) failed.set(index, unplaceable(lines, hunks[index]!, index, "crowded"));
   }
 
-  if (failed.size) {
-    return { unplaced: [...failed.keys()].sort((left, right) => left - right).map(index => failed.get(index)!) };
-  }
-  const placed: Placed[] = hunks.map((hunk, index) => ({
-    start: chosen[index]!, end: end(index, chosen[index]!),
-    line: lineAt(source, chosen[index]!), newText: hunk.newText,
-  }));
-  // A model that supplies its own line numbers can ask for an order the file
-  // cannot have, and splicing that would corrupt the file rather than fail.
-  for (let index = 1; index < placed.length; index++) {
-    if (placed[index]!.start < placed[index - 1]!.end) {
-      return { unplaced: [{ index, reason: "crowded", count: 1, lines: [placed[index]!.line] }] };
+  // Certain hunks do not depend on order, and models sometimes list two
+  // disjoint edits in reverse. A guess does depend on it, so it keeps the order given.
+  const order = hunks.map((_hunk, index) => index);
+  if (!certain.includes(false)) order.sort((left, right) => chosen[left]! - chosen[right]!);
+  const placed: Placed[] = [];
+  for (const [position, index] of order.entries()) {
+    if (failed.has(index)) continue;
+    const at = chosen[index]!, before = order[position - 1], after = order[position + 1];
+    const lower = before === undefined || failed.has(before) ? 0 : end(before, chosen[before]!);
+    if (at < lower) {
+      failed.set(index, { index, reason: "crowded", count: 1, lines: [at + 1] });
+      continue;
     }
+    const edit = editAt(source, lines, hunks[index]!, at);
+    if (!edit) {
+      failed.set(index, { index, reason: "indented", count: 1, lines: [at + 1] });
+      continue;
+    }
+    if (!certain[index]) {
+      const upper = after === undefined || failed.has(after) ? lines.length : chosen[after]!;
+      const others = hunks[index]!.places.filter(one => one !== at && one >= lower && end(index, one) <= upper);
+      if (others.length) edit.guess = { hunk: index + 1, others: others.map(one => one + 1) };
+    }
+    placed.push(edit);
   }
-  placed.forEach((one, index) => {
-    if (certain[index]) return;
-    const lower = placed[index - 1]?.end ?? 0, upper = placed[index + 1]?.start ?? source.length;
-    const others = all[index]!.filter(at => at !== one.start && at >= lower && end(index, at) <= upper);
-    if (others.length) one.guess = { hunk: index + 1, others: others.map(at => lineAt(source, at)) };
-  });
+  if (failed.size) return { unplaced: [...failed.values()].sort((left, right) => left.index - right.index) };
   return { placed, unplaced: [] };
 }
 
@@ -219,31 +226,6 @@ export function splice(source: string, placed: readonly Placed[]): string {
   let out = "", at = 0;
   for (const one of placed) { out += source.slice(at, one.start) + one.newText; at = one.end; }
   return out + source.slice(at);
-}
-
-/** A hunk's text in the endings a file that does not use LF needs. */
-const asCrlf = (text: string): string => text.replace(/\r?\n/gu, "\r\n");
-
-/**
- * Place hunks whose line endings are not necessarily the file's.
- *
- * The envelope parser normalizes its own text to LF, because a model writes
- * the dialect either way, while the file is read exactly as it is. On a CRLF
- * file that left a multi-line hunk unable to match at all: every joining
- * newline was wrong. A single line hunk still matched, but only through the
- * substring fallback, so it never got the whole-line check.
- *
- * Converting is a second pass rather than a normalization of the file. An LF
- * file is untouched, a mixed file keeps whichever pass reads it better, and a
- * CRLF file keeps its own endings through the splice because the replacement
- * text is converted with the text being matched.
- */
-export function placeAnyEnding(source: string, hunks: readonly PlacementHunk[]): Placement {
-  const asWritten = placeHunks(source, hunks);
-  if (!asWritten.unplaced.length || !source.includes("\r\n")) return asWritten;
-  const converted = placeHunks(source, hunks.map(hunk =>
-    ({ ...hunk, oldText: asCrlf(hunk.oldText), newText: asCrlf(hunk.newText) })));
-  return converted.unplaced.length < asWritten.unplaced.length ? converted : asWritten;
 }
 
 /** One line per hunk that order alone placed, so a wrong guess can be seen and pinned. */
@@ -256,29 +238,39 @@ export function describeGuesses(placed: readonly Placed[]): string[] {
   });
 }
 
-/** One line per unplaceable hunk, naming what it could have meant. */
-export function describe(path: string, unplaced: readonly Unplaced[]): string[] {
+function describeNear(near: NonNullable<Unplaced["near"]>): string {
+  const { from, matched, of, differs } = near;
+  const run = from === 1 ? `first ${matched} of ${of} lines match`
+    : matched === 1 ? `line ${from} of ${of} matches` : `lines ${from}-${from + matched - 1} of ${of} match`;
+  return ` Its ${run} at line ${near.line}.`
+    + (differs ? ` Line ${differs.line} differs; the file has ${JSON.stringify(differs.text.slice(0, 160))}.` : "");
+}
+
+/** One line per hunk or edit block that has no place, naming what it could have meant. */
+export function describe(path: string, unplaced: readonly Unplaced[], unit: "hunk" | "block" = "hunk"): string[] {
+  const pins = unit === "hunk";
   return unplaced.map(one => {
-    const where = `${path} hunk ${one.index + 1}`;
-    if (one.reason === "empty") {
-      return `${where}: it has no context to match. Give it a line of surrounding context,`
-        + ` or a line number in the hunk header, as "@@ 120".`;
+    const where = `${path} ${unit} ${one.index + 1}`;
+    switch (one.reason) {
+      case "empty":
+        return `${where}: it has no context to match. Give it a line of surrounding context`
+          + (pins ? `, or a line number in the hunk header, as "@@ 120".` : ", or use write for a new file.");
+      case "missing":
+        return `${where}: its text is not in the file as whole lines.${one.near ? describeNear(one.near) : ""}`;
+      case "indented":
+        return `${where}: it matches line ${one.lines[0]} without that line's indentation, which leaves the new`
+          + " lines' indentation unclear. Copy the lines as the file has them.";
+      case "crowded":
+        return `${where}: no occurrence of its text fits between the hunks around it,`
+          + ` which apply in source order. Check the order of the hunks, or pin this one`
+          + ` with a line number in its header, as "@@ ${one.lines[0] ?? 120}".`;
+      case "ambiguous": {
+        const more = one.count > one.lines.length ? ` (${one.lines.length} of ${one.count} shown)` : "";
+        return `${where}: its text appears ${one.count} times, at line ${one.lines.join(", ")}${more}`
+          + (pins ? `, and no other hunk in this file is unique enough to say which is meant.`
+            + ` Pin it with a line number in its header, as "@@ ${one.lines[0]}".`
+            : ". Add neighbouring lines until only one place matches.");
+      }
     }
-    if (one.reason === "missing") {
-      const near = one.near
-        ? ` Its first ${one.near.matched} of ${one.near.of} lines match at line ${one.near.line},`
-          + ` so the difference is at or after line ${one.near.line + one.near.matched}.`
-        : "";
-      return `${where}: its text is not in the file as whole lines.${near}`;
-    }
-    if (one.reason === "crowded") {
-      return `${where}: no occurrence of its text fits between the hunks around it,`
-        + ` which apply in source order. Check the order of the hunks, or pin this one`
-        + ` with a line number in its header, as "@@ ${one.lines[0] ?? 120}".`;
-    }
-    const more = one.count > one.lines.length ? ` (${one.lines.length} of ${one.count} shown)` : "";
-    return `${where}: its text appears ${one.count} times, at line ${one.lines.join(", ")}${more},`
-      + ` and no other hunk in this file is unique enough to say which is meant.`
-      + ` Pin it with a line number in its header, as "@@ ${one.lines[0]}".`;
   });
 }

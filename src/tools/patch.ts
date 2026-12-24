@@ -4,8 +4,8 @@ import { copyFile, lstat, mkdtemp, readFile, realpath, rm, stat, writeFile } fro
 import { tmpdir } from "node:os";
 import { dirname, isAbsolute, join, resolve } from "node:path";
 import { createTwoFilesPatch } from "diff";
-import { describe as describeUnplaced, describeGuesses, placeAnyEnding, splice } from "./patch/placement.ts";
-import { introducedSyntaxErrors } from "./syntax/regression.ts";
+import { describe as describeUnplaced, describeGuesses, placeHunks, splice, type PlacementHunk } from "./patch/placement.ts";
+import { syntaxWarning } from "./syntax/regression.ts";
 import { inside, resolveInside } from "./workspace-path.ts";
 
 interface PatchResult { text: string; failed?: boolean }
@@ -79,7 +79,7 @@ export async function applyPatch(cwd: string, diff: string, check = false, env =
 }
 
 interface EnvelopeFile { path: string; action: "update" | "add" | "delete";
-  hunks: Array<{ oldText: string; newText: string; atLine?: number }> }
+  hunks: PlacementHunk[] }
 
 interface FileChange { before: string; after: string }
 
@@ -95,7 +95,7 @@ export function envelopeFiles(text: string): EnvelopeFile[] | undefined {
   };
   const closeHunk = () => {
     if (file && old !== undefined && fresh !== undefined && (old.length || fresh.length)) {
-      file.hunks.push({ oldText: old.join("\n"), newText: fresh.join("\n"),
+      file.hunks.push({ oldText: old.join("\n"), ...(fresh.length ? { newText: fresh.join("\n") } : {}),
         ...(anchor === undefined ? {} : { atLine: anchor }) });
     }
     old = undefined; fresh = undefined; anchor = undefined;
@@ -197,7 +197,7 @@ Promise<{ notes: string[]; failures: string[]; writes: Map<string, FileChange> }
       continue;
     }
     if (!file.hunks.length) { failures.push(`${file.path} has no hunks`); continue; }
-    const { placed, unplaced } = placeAnyEnding(source, file.hunks);
+    const { placed, unplaced } = placeHunks(source, file.hunks);
     if (!placed) { failures.push(...describeUnplaced(file.path, unplaced)); continue; }
     const lines = placed.map(one => one.line);
     writes.set(file.path, { before: source, after: splice(source, placed) });
@@ -236,9 +236,8 @@ async function applyEnvelope(cwd: string, files: EnvelopeFile[], check = false):
       if (!target) continue;
       const after = await readFile(target.absolute, "utf8").catch(() => undefined);
       if (after === undefined) continue;
-      const issue = await introducedSyntaxErrors(file.path, writes.get(file.path)!.before, after);
-      if (issue) warnings.push(`${file.path}${issue.firstLine ? `:${issue.firstLine}` : ""}:`
-        + ` ${issue.count} new parser error(s). Run the language checker before finishing.`);
+      const warning = await syntaxWarning(file.path, writes.get(file.path)!.before, after);
+      if (warning) warnings.push(warning);
     }
   }
   return { text: `${check ? "Would apply" : `Patched ${files.length} file(s)`}:\n${notes.join("\n")}`

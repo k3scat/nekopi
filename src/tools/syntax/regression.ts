@@ -23,7 +23,7 @@ function errors(root: Node): SyntaxErrors {
 }
 
 /** Report only parser errors introduced by a source change. Parsing is optional. */
-export async function introducedSyntaxErrors(path: string, before: string, after: string):
+async function introducedSyntaxErrors(path: string, before: string, after: string):
 Promise<SyntaxErrors | undefined> {
   if (before === after) return;
   try {
@@ -42,4 +42,11 @@ Promise<SyntaxErrors | undefined> {
       } finally { fresh.tree.delete(); }
     } finally { old.tree.delete(); }
   } catch { return; }
+}
+
+/** One line for a source change that broke the syntax, or nothing. */
+export async function syntaxWarning(path: string, before: string, after: string): Promise<string | undefined> {
+  const issue = await introducedSyntaxErrors(path, before, after);
+  return issue && `${path}${issue.firstLine ? `:${issue.firstLine}` : ""}:`
+    + ` ${issue.count} new parser error(s). Run the language checker before finishing.`;
 }
