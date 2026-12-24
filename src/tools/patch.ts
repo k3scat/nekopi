@@ -4,7 +4,7 @@ import { copyFile, lstat, mkdtemp, readFile, realpath, rm, stat, writeFile } fro
 import { tmpdir } from "node:os";
 import { dirname, isAbsolute, join, resolve } from "node:path";
 import { createTwoFilesPatch } from "diff";
-import { describe as describeUnplaced, placeAnyEnding, splice } from "./patch/placement.ts";
+import { describe as describeUnplaced, describeGuesses, placeAnyEnding, splice } from "./patch/placement.ts";
 import { introducedSyntaxErrors } from "./syntax/regression.ts";
 import { inside, resolveInside } from "./workspace-path.ts";
 
@@ -57,18 +57,19 @@ export async function applyPatch(cwd: string, diff: string, check = false, env =
       return applied.ok ? { text: changed(applied.text) } : { text: applied.text, failed: true };
     }
     const failure = { text: rawPatchFailure(diff, first.text), failed: true };
-    if (check) return failure;
     // Preflight --3way: Git may report conflicts even when --check exits zero.
     // Keep --recount last; relaxed hunk boundaries can misread multi-file diffs.
     const merge = await apply(["--3way", "--check"]);
     if (merge.ok && !/\bwith conflicts\b/iu.test(merge.text)) {
+      if (check) return { text: `Would apply:\n${changed(merge.text)}\n(with a three-way merge; context has moved)` };
       // --3way also stages its result; a scratch index keeps the user's staging area as it was.
       const index = join(directory, "index");
       await copyFile(resolve(cwd, (await git(["rev-parse", "--git-path", "index"])).text), index);
       const merged = await apply(["--3way"], { GIT_INDEX_FILE: index });
       if (merged.ok) return { text: `${changed(merged.text)}\n(applied with a three-way merge; context had moved)` };
     }
-    const recounted = await apply(["--recount"]);
+    const recounted = await apply(check ? ["--recount", "--check"] : ["--recount"]);
+    if (recounted.ok && check) return { text: `Would apply:\n${changed(recounted.text)}\n(after recounting the hunk headers)` };
     if (recounted.ok) return { text: `${changed(recounted.text)}\n(applied after recounting the hunk headers)` };
     // The initial error retains the failed context; retries often report only index/count issues.
     return failure;
@@ -200,7 +201,7 @@ Promise<{ notes: string[]; failures: string[]; writes: Map<string, FileChange> }
     if (!placed) { failures.push(...describeUnplaced(file.path, unplaced)); continue; }
     const lines = placed.map(one => one.line);
     writes.set(file.path, { before: source, after: splice(source, placed) });
-    notes.push(`${file.path}: ${placed.length} hunk(s) placed at line ${lines.join(", ")}`);
+    notes.push(`${file.path}: ${placed.length} hunk(s) placed at line ${lines.join(", ")}`, ...describeGuesses(placed));
   }
   return { notes, failures, writes };
 }

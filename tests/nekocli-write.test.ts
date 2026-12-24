@@ -21,6 +21,30 @@ test("write cannot follow a file or parent symlink outside the workspace", async
   } finally { await rm(parent, { recursive: true, force: true }); }
 });
 
+test("write with empty stdin creates a file but never erases one", async () => {
+  const cwd = await mkdtemp(join(tmpdir(), "nekocli-write-empty-"));
+  try {
+    await writeFile(join(cwd, "kept.txt"), "kept\n");
+    await expect(runNekocli(["write", "kept.txt"], cwd, async () => "")).rejects.toThrow("left unchanged");
+    expect(await readFile(join(cwd, "kept.txt"), "utf8")).toBe("kept\n");
+    for (let round = 0; round < 2; round++) await runNekocli(["write", "__init__.py"], cwd, async () => "");
+    expect(await readFile(join(cwd, "__init__.py"), "utf8")).toBe("");
+  } finally { await rm(cwd, { recursive: true, force: true }); }
+});
+
+test("edit names the replacement shape it needs instead of crashing on another", async () => {
+  const cwd = await mkdtemp(join(tmpdir(), "nekocli-edit-shape-"));
+  const edit = (text: string) => runNekocli(["edit", "a.txt"], cwd, async () => text);
+  try {
+    await writeFile(join(cwd, "a.txt"), "old\n");
+    for (const text of ['[{"old_string":"old","new_string":"new"}]', '[{"oldText":"old"}]', "[]", "[null]"]) {
+      await expect(edit(text)).rejects.toThrow("edit needs string oldText and newText");
+    }
+    await expect(edit('[{"oldText":"old","newText":"new")]')).rejects.toThrow(/as JSON: .+\. Use patch/u);
+    expect(await readFile(join(cwd, "a.txt"), "utf8")).toBe("old\n");
+  } finally { await rm(cwd, { recursive: true, force: true }); }
+});
+
 test("CLI edit refuses absolute, parent and symlink escapes but allows internal symlinks", async () => {
   const parent = await mkdtemp(join(tmpdir(), "nekocli-edit-"));
   const cwd = join(parent, "workspace");

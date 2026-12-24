@@ -18,7 +18,7 @@ export const PI_ENVIRONMENT_RULE =
 export const NEKOCLI_GUIDANCE = `Use bash for shell work. Source operations are available through \`nek\`, whose output is capped and whose search hits name the symbol that contains them. Prefer it to rg, cat and sed on source files, and chain it with itself and with git or tests in one command.
 
   nek grep <regex> [paths...] [--glob G] [--context N] [--limit N] [--files] [-i]
-  nek find <glob> [path]
+  nek find <glob> [paths...]
   nek read <file> [--lines A-B[,C-D]] [--symbol NAME]
   nek patch [--check]    # diff on stdin, several files; \`&& go test ...\` runs only if it applied
   nek edit <file>        # [{"oldText": "...", "newText": "..."}] on stdin

@@ -16,7 +16,14 @@ export interface PlacementHunk {
   atLine?: number;
 }
 
-export interface Placed { start: number; end: number; line: number; newText: string }
+export interface Placed {
+  start: number;
+  end: number;
+  line: number;
+  newText: string;
+  /** Set when only hunk order chose this place: the other lines that fitted. */
+  guess?: { hunk: number; others: number[] };
+}
 
 export interface Unplaced {
   index: number;
@@ -37,19 +44,25 @@ export function lineAt(source: string, offset: number): number {
   return line;
 }
 
+/** Whether a match shares its first and last lines with nothing but whitespace. */
+function fillsItsLines(source: string, needle: string, at: number): boolean {
+  const after = at + needle.length, end = source.indexOf("\n", after);
+  return (/^\r?\n/u.test(needle) || !source.slice(source.lastIndexOf("\n", at - 1) + 1, at).trim())
+    && (needle.endsWith("\n") || !source.slice(after, end === -1 ? undefined : end).trim());
+}
+
 /**
  * Where a hunk's text sits in the file, preferring whole lines.
  *
  * A diff hunk is a run of whole lines, so a match that starts or ends inside
- * one is not what it means. Requiring that alone would regress a hunk whose
- * leading whitespace the model dropped, which happens, so a substring match is
- * still accepted for a hunk that aligns to no line at all.
+ * one is not what it means. Models do drop a hunk's edge whitespace, so a match
+ * that differs from whole lines only by that is accepted when none is exact.
  */
 export function occurrencesOf(source: string, needle: string): number[] {
   if (!needle) return [];
   const aligned: number[] = [], loose: number[] = [];
   for (let at = source.indexOf(needle); at !== -1; at = source.indexOf(needle, at + 1)) {
-    loose.push(at);
+    if (fillsItsLines(source, needle, at)) loose.push(at);
     const after = at + needle.length;
     if ((at === 0 || source.charCodeAt(at - 1) === 10)
       && (after === source.length || source.charCodeAt(after) === 10)) aligned.push(at);
@@ -132,6 +145,7 @@ export function placeHunks(source: string, hunks: readonly PlacementHunk[]): Pla
     return { placed: located.map(({ index: _index, ...one }) => one), unplaced: [] };
   }
 
+  const certain = chosen.map(at => at !== undefined);
   const failed = new Map<number, Unplaced>();
   if (!chosen.some(at => at !== undefined)) {
     // Nothing in the file is certain, so there is no anchor to read the order
@@ -180,7 +194,7 @@ export function placeHunks(source: string, hunks: readonly PlacementHunk[]): Pla
   if (failed.size) {
     return { unplaced: [...failed.keys()].sort((left, right) => left - right).map(index => failed.get(index)!) };
   }
-  const placed = hunks.map((hunk, index) => ({
+  const placed: Placed[] = hunks.map((hunk, index) => ({
     start: chosen[index]!, end: end(index, chosen[index]!),
     line: lineAt(source, chosen[index]!), newText: hunk.newText,
   }));
@@ -191,6 +205,12 @@ export function placeHunks(source: string, hunks: readonly PlacementHunk[]): Pla
       return { unplaced: [{ index, reason: "crowded", count: 1, lines: [placed[index]!.line] }] };
     }
   }
+  placed.forEach((one, index) => {
+    if (certain[index]) return;
+    const lower = placed[index - 1]?.end ?? 0, upper = placed[index + 1]?.start ?? source.length;
+    const others = all[index]!.filter(at => at !== one.start && at >= lower && end(index, at) <= upper);
+    if (others.length) one.guess = { hunk: index + 1, others: others.map(at => lineAt(source, at)) };
+  });
   return { placed, unplaced: [] };
 }
 
@@ -226,6 +246,16 @@ export function placeAnyEnding(source: string, hunks: readonly PlacementHunk[]):
   return converted.unplaced.length < asWritten.unplaced.length ? converted : asWritten;
 }
 
+/** One line per hunk that order alone placed, so a wrong guess can be seen and pinned. */
+export function describeGuesses(placed: readonly Placed[]): string[] {
+  return placed.flatMap(({ line, guess }) => {
+    if (!guess) return [];
+    const more = guess.others.length > MAX_SHOWN ? ` and ${guess.others.length - MAX_SHOWN} more` : "";
+    return `  hunk ${guess.hunk} went to line ${line} by order, but also matches line ${
+      guess.others.slice(0, MAX_SHOWN).join(", ")}${more}. If that is wrong, undo it and pin the hunk with "@@ ${guess.others[0]}".`;
+  });
+}
+
 /** One line per unplaceable hunk, naming what it could have meant. */
 export function describe(path: string, unplaced: readonly Unplaced[]): string[] {
   return unplaced.map(one => {
@@ -239,7 +269,7 @@ export function describe(path: string, unplaced: readonly Unplaced[]): string[] 
         ? ` Its first ${one.near.matched} of ${one.near.of} lines match at line ${one.near.line},`
           + ` so the difference is at or after line ${one.near.line + one.near.matched}.`
         : "";
-      return `${where}: its text is not in the file.${near}`;
+      return `${where}: its text is not in the file as whole lines.${near}`;
     }
     if (one.reason === "crowded") {
       return `${where}: no occurrence of its text fits between the hunks around it,`

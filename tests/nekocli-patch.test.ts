@@ -122,6 +122,24 @@ test("a clean three-way retry still applies the patch", async () => {
   } finally { await rm(cwd, { recursive: true, force: true }); }
 });
 
+test("--check accepts what a recovery would apply, and writes nothing", async () => {
+  const base = "a\nb\nc\nd\ne\n", current = "a\nb\nc\nd\nother change\n";
+  const { cwd, diff } = await threeWayCase(base, "a\npatch change\nc\nd\ne\n", current);
+  const miscounted = "--- a/source.txt\n+++ b/source.txt\n@@ -1,9 +1,9 @@\n a\n-b\n+B\n c\n";
+  try {
+    for (const [text, recovery] of [[diff, "three-way merge"], [miscounted, "recounting"]] as const) {
+      const checked = await patch(cwd, text, true);
+      expect(checked.failed).toBeUndefined();
+      expect(checked.text).toStartWith("Would apply:\n");
+      expect(checked.text).toContain(recovery);
+      expect(await readFile(join(cwd, "source.txt"), "utf8")).toBe(current);
+      expect(git(cwd, "status", "--porcelain")).toBe("");
+      expect((await patch(cwd, text)).failed).toBeUndefined();
+      git(cwd, "checkout", "-q", ".");
+    }
+  } finally { await rm(cwd, { recursive: true, force: true }); }
+});
+
 test("a patch run from a subdirectory applies everything or nothing", async () => {
   const cwd = await mkdtemp(join(tmpdir(), "nekocli-subdirectory-"));
   const sub = join(cwd, "sub");

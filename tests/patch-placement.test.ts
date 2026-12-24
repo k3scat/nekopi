@@ -6,7 +6,7 @@
  * handles a hunk when its placement would be a guess.
  */
 import { describe as group, expect, test } from "bun:test";
-import { describe, lineAt, occurrencesOf, placeAnyEnding, placeHunks, splice } from "../src/tools/patch/placement.ts";
+import { describe, describeGuesses, lineAt, occurrencesOf, placeAnyEnding, placeHunks, splice } from "../src/tools/patch/placement.ts";
 
 /** The shape 96 of 111 recorded failures had: a unique anchor, then a brace. */
 const GO = `package shared
@@ -55,6 +55,38 @@ group("placing a hunk the dialect gives no line number", () => {
     // where the file has a tab in front of it, and that used to apply.
     const found = occurrencesOf(GO, 'return "x"');
     expect(found.length).toBe(1);
+  });
+
+  test("a match inside a line is not a place for a hunk", () => {
+    // This used to turn `const data = 1;` into `const datb = 9;` and report success.
+    for (const oldText of ["a = 1;", "const data", "data = 1;\nnext"]) {
+      const { placed, unplaced } = placeHunks("const data = 1;\nnext\n", [{ oldText, newText: "b = 9;" }]);
+      expect(placed).toBeUndefined();
+      expect(unplaced[0]!.reason).toBe("missing");
+    }
+  });
+
+  test("blank context at a hunk's edge may be missing from the file", () => {
+    expect(occurrencesOf("a\nb\nc\n", "b\n")).toEqual([2]);
+    expect(occurrencesOf("a\nb\nc\n", "\nb")).toEqual([1]);
+  });
+
+  test("a hunk placed by order alone names the other lines that fitted", () => {
+    const source = "one\nx\ntwo\nx\nthree\nx\n";
+    const { placed } = placeHunks(source, [
+      { oldText: "one", newText: "ONE" }, { oldText: "x", newText: "y" },
+    ]);
+    expect(placed!.map(one => one.line)).toEqual([1, 2]);
+    expect(placed![1]!.guess).toEqual({ hunk: 2, others: [4, 6] });
+    expect(describeGuesses(placed!)).toEqual([
+      '  hunk 2 went to line 2 by order, but also matches line 4, 6. If that is wrong, undo it and pin the hunk with "@@ 4".',
+    ]);
+    // One hunk per occurrence leaves nothing to choose.
+    const every = placeHunks(source, [
+      { oldText: "one", newText: "ONE" }, ...Array(3).fill({ oldText: "x", newText: "y" }),
+    ]);
+    expect(every.placed!.map(one => one.line)).toEqual([1, 2, 4, 6]);
+    expect(describeGuesses(every.placed!)).toEqual([]);
   });
 
   test("the only hunk in a file, not unique, is refused with both its lines", () => {

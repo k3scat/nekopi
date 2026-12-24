@@ -108,14 +108,21 @@ async function readStdin(): Promise<string> {
   return Buffer.concat(chunks).toString("utf8");
 }
 
-/** Preserve valid search roots while reporting missing ones. */
-async function missingPaths(cwd: string, paths: readonly string[]): Promise<string[]> {
-  const missing: string[] = [];
+/** Preserve valid search roots while describing missing ones. */
+async function searchRoots(cwd: string, paths: readonly string[]): Promise<{ existing: string[]; missing?: string }> {
+  const existing: string[] = [], absent: string[] = [];
   for (const path of paths) {
-    const at = resolve(cwd, path);
-    if (!(await stat(at).catch(() => undefined))) missing.push(path);
+    (await stat(resolve(cwd, path)).catch(() => undefined) ? existing : absent).push(path);
   }
-  return missing;
+  if (!absent.length) return { existing };
+  const near = (await Promise.all(absent.slice(0, 4).map(path => nearestPaths(cwd, path)))).flat();
+  const text = `no such path: ${absent.slice(0, 4).join(", ")}`
+    + (absent.length > 4 ? `, and ${absent.length - 4} more` : "") + "."
+    + (near.length ? ` Did you mean ${[...new Set(near)].slice(0, 4).join(", ")}?` : "");
+  const encoded = Buffer.from(text);
+  const missing = encoded.length > 900 ? `${encoded.subarray(0, 850).toString("utf8")}… (path list clipped)` : text;
+  if (!existing.length) throw new Error(missing);
+  return { existing, missing };
 }
 
 /** How long a redirect on a failed call may take. */
@@ -134,9 +141,12 @@ async function nearestPaths(cwd: string, path: string): Promise<string[]> {
 export async function runNekocli(argv: string[], cwd = process.cwd(),
   stdin: () => Promise<string> = readStdin): Promise<Result> {
   const named = argv[0];
-  const prefixed = (text: string) =>
-    !named || !COMMAND_NAMES.includes(named) || text.startsWith(`${named}: `)
-      || text.startsWith(`${named} `) ? text : `${named}: ${text}`;
+  const prefixed = (text: string) => {
+    if (!named || !COMMAND_NAMES.includes(named) || text.startsWith(`${named}: `) || text.startsWith(`${named} `)) return text;
+    // Partial hits come before the reason, and a prefix there would read as part of a path.
+    const reason = Math.max(0, text.search(/^(?:Incomplete|Search error): /mu));
+    return `${text.slice(0, reason)}${named}: ${text.slice(reason)}`;
+  };
   try {
     const result = await dispatch(argv, cwd, stdin);
     // Returned failures need the same command prefix as thrown errors.
@@ -153,7 +163,8 @@ async function dispatch(argv: string[], cwd: string,
   stdin: () => Promise<string>): Promise<Result> {
   const rest = [...argv];
   const command = rest.shift();
-  if (!command || command === "--help" || command === "-h" || command === "help") return { text: USAGE };
+  const asksHelp = (argument?: string) => argument === "--help" || argument === "-h";
+  if (!command || command === "help" || asksHelp(command) || asksHelp(rest[0])) return { text: USAGE };
   const { value, values, present, count } = flags(rest, command);
 
   if (command === "grep") {
@@ -178,15 +189,7 @@ async function dispatch(argv: string[], cwd: string,
     if (Buffer.byteLength(JSON.stringify({ pattern, paths, globs })) > 64 * 1024) {
       throw new Error("search input exceeds 64 KiB. Narrow the paths or pattern.");
     }
-    const absent = await missingPaths(cwd, paths);
-    const near = absent.length ? (await Promise.all(absent.slice(0, 4).map(path => nearestPaths(cwd, path)))).flat() : [];
-    const missingText = absent.length ? `no such path: ${absent.slice(0, 4).join(", ")}`
-      + (absent.length > 4 ? `, and ${absent.length - 4} more` : "") + "."
-      + (near.length ? ` Did you mean ${[...new Set(near)].slice(0, 4).join(", ")}?` : "") : "";
-    const encoded = Buffer.from(missingText);
-    const missing = encoded.length > 900 ? `${encoded.subarray(0, 850).toString("utf8")}… (path list clipped)` : missingText;
-    const existing = paths.filter(path => !absent.includes(path));
-    if (absent.length && !existing.length) throw new Error(missing);
+    const { existing, missing } = await searchRoots(cwd, paths);
     // Reserve space for the incomplete-scope notice without relaxing the
     // search tool's 50 KiB output cap.
     const result = await search(cwd, {
@@ -197,36 +200,37 @@ async function dispatch(argv: string[], cwd: string,
       ...(limit === undefined ? {} : { limit }),
       ...(files ? { outputMode: "files" as const } : {}), ...(ignoreCase ? { ignoreCase: true } : {}),
       ...(fixed ? { literal: true } : {}), ...(word ? { wordRegexp: true } : {}),
-    }, absent.length ? { maxOutputBytes: 49 * 1024 } : {}, AbortSignal.timeout(TIMEOUT_MS));
+    }, missing ? { maxOutputBytes: 49 * 1024 } : {}, AbortSignal.timeout(TIMEOUT_MS));
     let text = textOf(result).replace(
       /(^Incomplete: [^\n]*), or use outputMode: files\.$/mu,
       "$1, or use --files.");
     if (result.isError && !fixed && result.details.errors.some(error => error.includes("regex parse error"))) {
       text += "\nUse -F or --fixed for literal text; otherwise escape regex punctuation.";
     }
-    if (absent.length) {
+    if (missing) {
       text = text.replace(/^No matches found\.$/mu, "No matches found in existing paths.");
       text += `\nIncomplete: ${missing}`;
     }
     // A search that could not run must stop a chained command.
-    return result.isError || absent.length ? { text, failed: true } : { text };
+    return result.isError || missing ? { text, failed: true } : { text };
   }
 
   if (command === "find") {
     const limit = count("limit");
-    positionals(command, rest, 2);
-    const [pattern, path] = rest;
+    const [pattern, ...paths] = rest;
     if (!pattern) throw new Error("find needs a glob. nekocli --help");
-    const gone = await missingPaths(cwd, path ? [path] : []);
-    if (gone.length) {
-      const near = await nearestPaths(cwd, gone[0]!);
-      throw new Error(`no such path: ${gone[0]}.`
-        + (near.length ? ` Did you mean ${near.slice(0, 4).join(", ")}?` : ""));
+    const { existing, missing } = await searchRoots(cwd, paths);
+    for (const path of existing) {
+      // An unquoted glob arrives as file names, and its first match would be read as the pattern.
+      if ((await stat(resolve(cwd, path))).isFile()) {
+        throw new Error(`${path} is a file. find takes a quoted glob, then directories: nek find '*.ts' src`);
+      }
     }
     const result = await findFiles(cwd,
-      { pattern, ...(path ? { path } : {}), ...(limit === undefined ? {} : { limit }) },
+      { pattern, ...(existing.length ? { path: existing } : {}), ...(limit === undefined ? {} : { limit }) },
       {}, AbortSignal.timeout(TIMEOUT_MS));
-    return result.isError ? { text: textOf(result), failed: true } : { text: textOf(result) };
+    const text = missing ? `${textOf(result)}\nIncomplete: ${missing}` : textOf(result);
+    return result.isError || missing ? { text, failed: true } : { text };
   }
 
   if (command === "read") {
@@ -250,6 +254,9 @@ async function dispatch(argv: string[], cwd: string,
     }
     if (!path) throw new Error("read needs a file, or --symbol with a name. nekocli --help");
     try {
+      if (symbol !== undefined && !await stat(resolve(cwd, path)).catch(() => undefined)) {
+        throw new Error(`ENOENT: no such file: ${path}`);
+      }
       if (lines !== undefined || symbol !== undefined) {
         const input = { path,
           ...(symbol === undefined ? {} : { symbol }), ...(lines === undefined ? {} : { ranges: spans(lines) }),
@@ -305,8 +312,13 @@ async function dispatch(argv: string[], cwd: string,
     if (!piped) throw new Error("edit reads [{\"oldText\": \"...\", \"newText\": \"...\"}] on stdin");
     let parsed: unknown;
     try { parsed = JSON.parse(piped); }
-    catch { throw new Error("edit could not parse its stdin as JSON. Use patch for a unified diff"); }
+    catch (error) {
+      throw new Error(`edit could not parse its stdin as JSON: ${(error as Error).message}. Use patch for a unified diff`, { cause: error });
+    }
     const edits = Array.isArray(parsed) ? parsed : [parsed];
+    if (!edits.length || !edits.every(one => typeof one?.oldText === "string" && typeof one?.newText === "string")) {
+      throw new Error("edit needs string oldText and newText in every replacement: [{\"oldText\": \"...\", \"newText\": \"...\"}]");
+    }
     if (!await resolveInside(cwd, path)) {
       throw new Error("edit needs a workspace-relative path to a file inside the workspace");
     }
@@ -338,6 +350,11 @@ async function dispatch(argv: string[], cwd: string,
       throw new Error("write needs a workspace-relative path inside the workspace");
     }
     const contents = await stdin();
+    // A producer that failed upstream pipes nothing; do not let it erase the file.
+    const current = contents ? undefined : await stat(target).catch(() => undefined);
+    if (current?.isFile() && current.size) {
+      throw new Error(`write got empty stdin, so ${path} was left unchanged. To empty it on purpose: : > ${path}`);
+    }
     let existing = dirname(target);
     while (!(await lstat(existing).catch(() => undefined))) existing = dirname(existing);
     if (!inside(root, await realpath(existing))) {

@@ -44,12 +44,12 @@ for at most 24 matching files; an absent label is not a classification.
 ## find
 
 ```sh
-nek find '*.ts' src --limit 50
+nek find '*.ts' src tests --limit 50
 ```
 
 File paths matching a glob, with ignore rules and `.git` excluded. A broad `*`
 does not include ignored files. Uses the same scan machinery as grep's file mode;
-output is capped at 16 KiB.
+output is capped at 16 KiB. Quote the glob: paths after it must be directories.
 
 ## read
 
@@ -88,13 +88,15 @@ nek patch < fix.diff && npm test
 
 Reads a multi-file unified diff from stdin and applies it with `git apply`.
 `--check` (`-n`, `--dry-run`) checks without writing. Moved context and incorrect
-hunk counts have recovery paths; a stale or ambiguous hunk needs a corrected
-diff, not a blind retry. `@@ 246` can pin a hunk to a line. A diff that reaches outside
+hunk counts have recovery paths, and `--check` tries the same ones; a stale hunk
+needs a corrected diff, not a blind retry. `@@ 246` can pin a hunk to a line. A diff that reaches outside
 the current directory is refused whole, and recovery never changes what is staged.
 
 The `*** Begin Patch` envelope is also accepted, including add/delete operations.
-Envelope hunks are placed before changes are written; an unresolved hunk prevents
-application. After an envelope patch, syntax comparison can report new parser
+Envelope hunks match whole lines, allowing for dropped edge whitespace, and are
+placed before changes are written; an unresolved hunk prevents application. A
+repeated hunk is placed by its order beside a certain one, and the result names
+the other lines it matched; with no certain hunk in the file it is refused. After an envelope patch, syntax comparison can report new parser
 errors in up to eight changed files. It does not reject the edit or replace a
 compiler/test run. Unified diffs do not get that comparison.
 
@@ -113,7 +115,7 @@ pre-attempt buffer when possible. It does not choose a candidate or retry.
 Use `patch` for multi-line or multi-file changes.
 
 `write` reads file contents from stdin, creates parents, and **overwrites** an
-existing regular file. Both commands require workspace-relative paths. `edit`
+existing regular file. Empty stdin creates an empty file but never erases one. Both commands require workspace-relative paths. `edit`
 rejects paths/symlinks escaping the workspace and native path-expansion tricks;
 `write` refuses file symlinks. These checks do not restrict Bash itself.
 

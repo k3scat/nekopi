@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { fauxAssistantMessage, getCurrentSystemPrompt, getCurrentTools } from "@earendil-works/pi-ai";
 import { envelopeFiles, runNekocli } from "../src/nekocli.ts";
 import { NEKOCLI_GUIDANCE } from "../src/prompt.ts";
+import { COMMANDS, usage } from "../src/tools/commands.ts";
 import { createSdkFixture } from "./helpers/model-server.ts";
 
 async function workspace(files: Record<string, string>): Promise<string> {
@@ -144,6 +145,43 @@ test("grep can search literal punctuation through either fixed flag", async () =
     expect((await run(root, ["grep", "[", "src/search.txt", "-F"])).text).toContain("3: [");
   } finally { await rm(root, { recursive: true, force: true }); }
 }, 30_000);
+
+test("find takes several directories and refuses an unquoted glob's file names", async () => {
+  const root = await workspace({ "src/a.ts": "", "lib/b.ts": "", "other/c.ts": "" });
+  try {
+    const both = await run(root, ["find", "*.ts", "src", "lib"]);
+    expect(both.failed).toBeUndefined();
+    expect(both.text.split("\n").sort()).toEqual(["lib/b.ts", "src/a.ts"]);
+    const partial = await run(root, ["find", "*.ts", "src", "absent"]);
+    expect(partial.failed).toBe(true);
+    expect(partial.text).toBe("src/a.ts\nfind: Incomplete: no such path: absent.");
+    // `nek find src/*.ts lib/*.ts` as the shell hands it over.
+    await expect(run(root, ["find", "src/a.ts", "lib/b.ts"])).rejects.toThrow("find takes a quoted glob");
+  } finally { await rm(root, { recursive: true, force: true }); }
+}, 30_000);
+
+test("a partial search names the command on its reason, not on the first path", async () => {
+  const root = await workspace({ "src/a.ts": "NEEDLE\n" });
+  try {
+    const partial = await run(root, ["grep", "NEEDLE", "src", "absent"]);
+    expect(partial.text).toStartWith("src/a.ts\n");
+    expect(partial.text).toContain("\ngrep: Incomplete: no such path: absent.");
+  } finally { await rm(root, { recursive: true, force: true }); }
+}, 30_000);
+
+test("a symbol read of a missing file says so and names files like it", async () => {
+  const root = await workspace({ "src/a.ts": "export const one = 1;\n" });
+  try {
+    await expect(run(root, ["read", "lib/a.ts", "--symbol", "one"]))
+      .rejects.toThrow(/^read: ENOENT: no such file: lib\/a\.ts\nFiles with that name: src\/a\.ts$/u);
+  } finally { await rm(root, { recursive: true, force: true }); }
+}, 30_000);
+
+test("every command answers --help and -h", async () => {
+  for (const command of COMMANDS) {
+    for (const flag of ["--help", "-h"]) expect((await runNekocli([command.name, flag])).text).toBe(usage());
+  }
+});
 
 test("grep names the allowed context range", async () => {
   await expect(runNekocli(["grep", "needle", "--context", "22"]))
@@ -408,14 +446,14 @@ test("patch --check says whether it would apply and changes nothing", async () =
 
 test("an envelope writes nothing unless every hunk of every file would apply", async () => {
   const root = await workspace({ "one.ts": "export const a = 1;\n",
-    "two.ts": "export const b = 2;\nexport const c = 2;\n" });
+    "two.ts": "// note\nexport const b = 2;\n// note\nexport const c = 2;\n" });
   try {
     // `git apply` is atomic and this path was not: it wrote each file as it
     // went. A measured run had the first file changed while the second was
     // ambiguous, missed the partial application, retried, and duplicated a
     // branch in the file that had succeeded.
     const ambiguous = ["*** Begin Patch", "*** Update File: one.ts", "@@", "-export const a = 1;",
-      "+export const a = 42;", "*** Update File: two.ts", "@@", "- = 2;", "+ = 99;",
+      "+export const a = 42;", "*** Update File: two.ts", "@@", "-// note", "+// changed",
       "*** End Patch", ""].join("\n");
     const refused = await run(root, ["patch"], ambiguous);
     expect(refused.failed).toBe(true);
@@ -435,6 +473,6 @@ test("an envelope writes nothing unless every hunk of every file would apply", a
       "+export const c = 99;", "*** End Patch", ""].join("\n");
     expect((await run(root, ["patch"], good)).failed).toBeUndefined();
     expect(await Bun.file(join(root, "one.ts")).text()).toBe("export const a = 42;\n");
-    expect(await Bun.file(join(root, "two.ts")).text()).toBe("export const b = 2;\nexport const c = 99;\n");
+    expect(await Bun.file(join(root, "two.ts")).text()).toBe("// note\nexport const b = 2;\n// note\nexport const c = 99;\n");
   } finally { await rm(root, { recursive: true, force: true }); }
 }, 30_000);
