@@ -37,7 +37,32 @@ npm install --global nekopi
 nekopi
 ```
 
-Install Git and `rg` separately. To run from source:
+Install Git and `rg` separately.
+
+### Only the `nek` CLI
+
+To use `nek` in your own shell or from another coding agent, install the same
+package and skip `nekopi`:
+
+```sh
+npm install --global nekopi
+nek --help
+```
+
+`nek` needs Git and `rg`, but no login, settings or Pi session. Pi is still
+installed as a library, so expect about 200 MB. Run it from the project you are
+working on; `edit`, `write` and `patch` only change files inside that directory.
+
+To have another agent use it, add this to its instructions, such as `AGENTS.md` or
+`CLAUDE.md`:
+
+```markdown
+Use the `nek` CLI on source files instead of rg, cat and sed: `nek grep`, `find`,
+`read`, `patch`, `edit` and `write`. Run `nek --help` for arguments. `patch`, `edit`
+and `write` read stdin; use a quoted heredoc.
+```
+
+### From source
 
 Use Bun **1.2.18** to install and build, Node **22.19+** to launch, and an
 installed `rg` for search. The development dependencies pin Pi **1.11.0**.
@@ -83,7 +108,7 @@ For a global npm installation:
 nekopi update
 ```
 
-This runs `npm install --global nekopi@latest` with the npm beside the running
+This also updates `nek`. It runs `npm install --global nekopi@latest` with the npm beside the running
 Node installation, after checking that it owns this copy of NekoPi. It does not
 update a separate Pi installation or change NekoPi settings, credentials, or
 sessions. npm manages compatible dependencies. Start a new session afterward.
