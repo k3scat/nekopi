@@ -6,8 +6,10 @@ if (process.env.NEKOPI_REFUSE) {
 }
 // Pi's tool module reads ready stdin during import under Bun. Capture input
 // before loading it so regular-file redirection works like a pipe.
+// Help needs none, and waiting for it would hang on a stdin nobody closes.
 let input = "";
-if (["patch", "edit", "write"].includes(process.argv[2]) && !process.stdin.isTTY) {
+const [command, first] = process.argv.slice(2);
+if (["patch", "edit", "write"].includes(command) && !["--help", "-h"].includes(first) && !process.stdin.isTTY) {
   const chunks = [];
   for await (const chunk of process.stdin) chunks.push(chunk);
   input = Buffer.concat(chunks).toString("utf8");

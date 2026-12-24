@@ -26,6 +26,18 @@ async function run(cwd: string, runtime: "node" | "bun" | "auto", args: string[]
   });
 }
 
+test("help answers while stdin stays open", async () => {
+  const outputs = await Promise.all((["node", "bun"] as const).flatMap(runtime =>
+    ["patch", "edit", "write"].map(command => new Promise<string>((resolve, reject) => {
+      const child = spawn(launcher, [command, "--help"], { env: { ...process.env, NEKOPI_CLI_RUNTIME: runtime }, timeout: 4_000 });
+      let stdout = "";
+      child.stdout.setEncoding("utf8").on("data", chunk => { stdout += chunk; });
+      child.once("error", reject);
+      child.once("close", () => resolve(stdout));
+    }))));
+  for (const text of outputs) expect(text).toStartWith("nekocli <command>");
+});
+
 test("the pinned Bun CLI agrees with Node for every command", async () => {
   const dirs = await Promise.all(["node", "bun"].map(async name => {
     const dir = await mkdtemp(join(tmpdir(), `nek-runtime-${name}-`));
