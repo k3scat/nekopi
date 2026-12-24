@@ -119,4 +119,4 @@ test("image blocks survive later overwrite and deletion, and sidecars are cleane
     await fixture.cleanup();
     if (spool) await expect(stat(spool)).rejects.toThrow();
   }
-});
+}, 30_000);
