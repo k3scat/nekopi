@@ -11,25 +11,26 @@ import { inside, resolveInside } from "./workspace-path.ts";
 interface PatchResult { text: string; failed?: boolean }
 
 /** Explain the two raw diff syntax mistakes seen in saved failed calls. */
-function rawPatchFailure(diff: string, message: string): string {
-  if (!/No valid patches in input|corrupt patch at /u.test(message)
-    || !/^--- .+/mu.test(diff) || !/^\+\+\+ .+/mu.test(diff)) return message;
-  const notes: string[] = [];
-  if (/^@@[ \t\r]*$/mu.test(diff)) {
-    notes.push("patch: A unified diff needs a numbered header such as @@ -1,1 +1,1 @@."
-      + " For bare @@, use a complete *** Begin Patch envelope.");
-  }
-  if (/^\*\*\* End Patch[ \t\r]*$/mu.test(diff)) {
-    notes.push("patch: Remove *** End Patch from a unified diff; it belongs only in a complete"
-      + " *** Begin Patch envelope.");
-  }
-  return notes.length ? `${message}\n${notes.join("\n")}` : message;
+/** Git needs line counts in every `@@`. A diff without them becomes an envelope, placed by its text. */
+function uncountedAsEnvelope(diff: string): string | undefined {
+  if (!/^@@(?! -\d|@)/mu.test(diff)) return undefined;
+  const body = diff.replace(/\r\n?/gu, "\n").replace(/^(?:diff --git |index |new file mode |\\ ).*\n?/gmu, "")
+    .replace(/^--- ([^\t\n]+).*\n\+\+\+ ([^\t\n]+).*\n(@@.*\n)/gmu, (_match, before: string, after: string, hunk: string) => {
+      const from = before.trim().replace(/^a\//u, ""), to = after.trim().replace(/^b\//u, "");
+      if (from === "/dev/null") return `*** Add File: ${to}\n`;
+      if (from !== to) throw new Error("patch needs line counts in @@ headers to delete or rename a file");
+      return `*** Update File: ${to}\n${hunk}`;
+    }).replace(/^\n+|\n+$/gu, "");
+  return body.startsWith("*** ") ? `*** Begin Patch\n${body}\n*** End Patch\n` : undefined;
 }
 
 /** Apply unified diffs directly; envelopes are validated and converted first. */
-export async function applyPatch(cwd: string, diff: string, check = false, env = process.env): Promise<PatchResult> {
-  if (!diff.trim()) throw new Error("patch reads a unified diff on stdin");
-  const envelope = envelopeFiles(diff);
+export async function applyPatch(cwd: string, input: string, check = false, env = process.env): Promise<PatchResult> {
+  if (!input.trim()) throw new Error("patch reads a unified diff on stdin");
+  let envelope = envelopeFiles(input);
+  // Without an opening line, a closing one is a leftover.
+  const diff = envelope ? input : input.replace(/^\*\*\* End Patch[ \t\r]*\n?/gmu, "");
+  envelope ??= envelopeFiles(uncountedAsEnvelope(diff) ?? "");
   if (envelope) return applyEnvelope(cwd, envelope, check);
   const directory = await mkdtemp(join(tmpdir(), "nekocli-patch-"));
   const scratch = join(directory, "input.diff");
@@ -56,7 +57,6 @@ export async function applyPatch(cwd: string, diff: string, check = false, env =
       const applied = await apply([]);
       return applied.ok ? { text: changed(applied.text) } : { text: applied.text, failed: true };
     }
-    const failure = { text: rawPatchFailure(diff, first.text), failed: true };
     // Preflight --3way: Git may report conflicts even when --check exits zero.
     // Keep --recount last; relaxed hunk boundaries can misread multi-file diffs.
     const merge = await apply(["--3way", "--check"]);
@@ -72,7 +72,7 @@ export async function applyPatch(cwd: string, diff: string, check = false, env =
     if (recounted.ok && check) return { text: `Would apply:\n${changed(recounted.text)}\n(after recounting the hunk headers)` };
     if (recounted.ok) return { text: `${changed(recounted.text)}\n(applied after recounting the hunk headers)` };
     // The initial error retains the failed context; retries often report only index/count issues.
-    return failure;
+    return { text: first.text, failed: true };
   } finally {
     await rm(directory, { recursive: true, force: true });
   }
@@ -86,7 +86,9 @@ interface FileChange { before: string; after: string }
 /** Parse envelope hunks; return undefined for ordinary unified diffs. */
 export function envelopeFiles(text: string): EnvelopeFile[] | undefined {
   const lines = text.replace(/\r\n?/gu, "\n").split("\n");
-  if (!lines.some(line => line.trim() === "*** Begin Patch")) return undefined;
+  // A leading space makes it a context line of a diff that edits such text.
+  const marks = (line: string, text: string) => line.trimEnd() === text;
+  if (!lines.some(line => marks(line, "*** Begin Patch"))) return undefined;
   const files: EnvelopeFile[] = [];
   let file: EnvelopeFile | undefined, old: string[] | undefined, fresh: string[] | undefined;
   let anchor: number | undefined, started = false, ended = false;
@@ -103,12 +105,12 @@ export function envelopeFiles(text: string): EnvelopeFile[] | undefined {
   for (const [index, line] of lines.entries()) {
     if (!started) {
       if (!line) continue;
-      if (line.trim() !== "*** Begin Patch") return invalid(line, index + 1);
+      if (!marks(line, "*** Begin Patch")) return invalid(line, index + 1);
       started = true;
       continue;
     }
     if (ended) {
-      if (line.trim() === "*** Begin Patch") {
+      if (marks(line, "*** Begin Patch")) {
         file = undefined;
         ended = false;
         continue;
@@ -116,7 +118,7 @@ export function envelopeFiles(text: string): EnvelopeFile[] | undefined {
       if (line) return invalid(line, index + 1);
       continue;
     }
-    if (line.trim() === "*** End Patch") {
+    if (marks(line, "*** End Patch")) {
       closeHunk();
       ended = true;
       continue;
@@ -147,7 +149,7 @@ export function envelopeFiles(text: string): EnvelopeFile[] | undefined {
       old.push(line.slice(1));
     }
     else if (line.startsWith("+")) fresh.push(line.slice(1));
-    else if (line.startsWith(" ") && file.action === "update") {
+    else if ((!line || line.startsWith(" ")) && file.action === "update") {
       old.push(line.slice(1)); fresh.push(line.slice(1));
     } else return invalid(line, index + 1);
   }
@@ -211,6 +213,9 @@ async function applyEnvelope(cwd: string, files: EnvelopeFile[], check = false):
   if (failures.length) {
     const count = failures.length === 1 ? "1 hunk" : `${failures.length} hunks`;
     return { text: `Nothing was applied. ${count} could not be placed:\n${failures.join("\n")}`, failed: true };
+  }
+  if (files.every(file => file.action === "update" && writes.get(file.path)!.before === writes.get(file.path)!.after)) {
+    return { text: "Nothing was applied. The new text is what the file already has.", failed: true };
   }
   // Git checks every generated file patch before writing any of them. The
   // same check covers both --check and apply, including adds and deletes.

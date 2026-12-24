@@ -89,10 +89,12 @@ nek patch < fix.diff && npm test
 Reads a multi-file unified diff from stdin and applies it with `git apply`.
 `--check` (`-n`, `--dry-run`) checks without writing. Moved context and incorrect
 hunk counts have recovery paths, and `--check` tries the same ones; a stale hunk
-needs a corrected diff, not a blind retry. `@@ 246` can pin a hunk to a line. A diff that reaches outside
+needs a corrected diff, not a blind retry. A diff that reaches outside
 the current directory is refused whole, and recovery never changes what is staged.
 
 The `*** Begin Patch` envelope is also accepted, including add/delete operations.
+A unified diff whose `@@` lines have no line counts is treated the same way,
+except that it cannot delete or rename. `@@ 246` pins a hunk to a line in both.
 Envelope hunks match whole lines, allowing for dropped edge whitespace, and are
 placed before changes are written; an unresolved hunk prevents application. A
 repeated hunk is placed by its order beside a certain one, and the result names

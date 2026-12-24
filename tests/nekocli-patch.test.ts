@@ -1,8 +1,8 @@
 import { expect, test } from "bun:test";
 import { execFileSync } from "node:child_process";
-import { chmod, mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { delimiter, join } from "node:path";
+import { join } from "node:path";
 import { runNekocli } from "../src/nekocli.ts";
 
 const patch = (cwd: string, text: string, check = false) =>
@@ -48,55 +48,45 @@ async function threeWayCase(base: string, wanted: string, current: string) {
   return { cwd, diff };
 }
 
-test("malformed raw diffs name their syntax mistake without changing successful output", async () => {
+test("a unified diff without line counts is placed by its text, like an envelope", async () => {
   const cwd = await mkdtemp(join(tmpdir(), "nekocli-patch-"));
+  const read = (name: string) => readFile(join(cwd, name), "utf8");
   try {
-    await writeFile(join(cwd, "source.txt"), "old\n");
-    const bare = "--- a/source.txt\n+++ b/source.txt\n@@\n-old\n+new\n";
-    for (const check of [false, true]) {
-      const result = await patch(cwd, bare, check);
-      expect(result.failed).toBe(true);
-      expect(result.text).toContain("No valid patches in input");
-      expect(result.text).toContain("A unified diff needs a numbered header");
-    }
+    await writeFile(join(cwd, "a.txt"), "one\n\ntwo\nthree\ntwo\n");
+    const diff = "diff --git a/a.txt b/a.txt\nindex 1..2 100644\n--- a/a.txt\n+++ b/a.txt\n@@\n one\n\n-two\n+TWO\n@@ 5\n-two\n"
+      + "+last\n\n--- /dev/null\n+++ b/b.txt\n@@\n+new\n*** End Patch\n";
+    expect((await patch(cwd, diff, true)).text).toStartWith("Would apply:");
+    expect(await read("a.txt")).toContain("two\nthree\ntwo");
+    expect((await patch(cwd, diff)).text).toContain("Patched 2 file(s)");
+    expect(await read("a.txt")).toBe("one\n\nTWO\nthree\nlast\n");
+    expect(await read("b.txt")).toBe("new\n");
 
-    const strayEnd = "--- a/source.txt\n+++ b/source.txt\n@@ -1,2 +1,2 @@\n-old\n+new\n*** End Patch\n";
-    const malformed = await patch(cwd, strayEnd);
-    expect(malformed.failed).toBe(true);
-    expect(malformed.text).toContain("Remove *** End Patch from a unified diff");
-    expect(await readFile(join(cwd, "source.txt"), "utf8")).toBe("old\n");
-
-    const valid = "--- a/source.txt\n+++ b/source.txt\n@@ -1 +1 @@\n-old\n+new\n";
-    const applied = await patch(cwd, valid);
-    expect(applied.failed).toBeUndefined();
-    expect(applied.text).toBe("Patched 1 file(s):\nsource.txt");
-    expect(await readFile(join(cwd, "source.txt"), "utf8")).toBe("new\n");
+    const stale = await patch(cwd, "--- a/a.txt\n+++ b/a.txt\n@@\n-absent\n+x\n");
+    expect(stale.failed).toBe(true);
+    expect(stale.text).toContain("a.txt hunk 1: its text is not in the file");
+    await expect(patch(cwd, "--- a/a.txt\n+++ b/c.txt\n@@\n-one\n+x\n")).rejects.toThrow("delete or rename");
   } finally { await rm(cwd, { recursive: true, force: true }); }
 });
 
-test("raw diff recovery recognizes Git errors with a filename and line number", async () => {
-  const cwd = await mkdtemp(join(tmpdir(), "nekocli-patch-format-"));
-  const previousPath = process.env.PATH;
+test("envelope markers count only at the start of a line", async () => {
+  const cwd = await mkdtemp(join(tmpdir(), "nekocli-patch-markers-"));
+  const file = join(cwd, "doc.md");
+  const source = "Example:\n*** Begin Patch\nold\n*** End Patch\n";
   try {
-    const bin = join(cwd, "bin");
-    await mkdir(bin);
-    await writeFile(join(bin, "git"), "#!/bin/sh\nprintf '%s\\n' 'error: corrupt patch at /tmp/input.diff:6' >&2\nexit 128\n");
-    await chmod(join(bin, "git"), 0o755);
-    await writeFile(join(cwd, "source.txt"), "old\n");
-    process.env.PATH = `${bin}${delimiter}${previousPath ?? ""}`;
-    const diff = "--- a/source.txt\n+++ b/source.txt\n@@ -1,2 +1,2 @@\n-old\n+new\n*** End Patch\n";
-    for (const check of [false, true]) {
-      const result = await patch(cwd, diff, check);
-      expect(result.failed).toBe(true);
-      expect(result.text).toContain("corrupt patch at /tmp/input.diff:6");
-      expect(result.text).toContain("Remove *** End Patch from a unified diff");
+    await writeFile(file, source);
+    const body = " Example:\n *** Begin Patch\n-old\n+new\n *** End Patch\n";
+    for (const diff of [`--- a/doc.md\n+++ b/doc.md\n@@ -1,4 +1,4 @@\n${body}`,
+      `*** Begin Patch\n*** Update File: doc.md\n@@\n${body}*** End Patch\n`,
+      // A leftover closing line is dropped.
+      `--- a/doc.md\n+++ b/doc.md\n@@ -1,4 +1,4 @@\n${body}*** End Patch\n`]) {
+      await writeFile(file, source);
+      expect((await patch(cwd, diff)).failed).toBeUndefined();
+      expect(await readFile(file, "utf8")).toBe(source.replace("old", "new"));
     }
-    expect(await readFile(join(cwd, "source.txt"), "utf8")).toBe("old\n");
-  } finally {
-    if (previousPath === undefined) delete process.env.PATH;
-    else process.env.PATH = previousPath;
-    await rm(cwd, { recursive: true, force: true });
-  }
+    const same = await patch(cwd, "*** Begin Patch\n*** Update File: doc.md\n@@\n-new\n+new\n*** End Patch\n");
+    expect(same.failed).toBe(true);
+    expect(same.text).toContain("Nothing was applied. The new text is what the file already has.");
+  } finally { await rm(cwd, { recursive: true, force: true }); }
 });
 
 test("a conflicting three-way retry leaves the working tree unchanged", async () => {
