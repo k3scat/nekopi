@@ -89,15 +89,16 @@ test("global limits reserve evidence for later ranges and report exact continuat
 });
 
 test("an oversized first requested line does not hide later evidence or imply a clipped line is complete", async () => {
-  const source = "x".repeat(DEFAULT_MAX_BYTES + 1) + "\nlate evidence\n";
+  const source = "x".repeat(DEFAULT_MAX_BYTES + 1) + "\nlate evidence\n", length = DEFAULT_MAX_BYTES + 1;
   await writeFile(join(cwd, "source.txt"), source);
   const result = await tool().execute("oversized", { path: "source.txt", ranges: [{ start: 1, end: 1 }, { start: 2, end: 2 }] }, undefined, undefined, ctx());
-  verifySource(result, source);
-  expect(result.details?.rangeRead?.ranges[0]).toMatchObject({ start: 1, end: 1, returnedEnd: null, sourceLinesOmitted: 1 });
+  expect(result.details?.rangeRead).toMatchObject({ truncated: true, complete: false });
+  expect(result.details?.rangeRead?.ranges[0]).toMatchObject({ start: 1, end: 1, returnedEnd: 1, complete: false });
   expect(result.details?.rangeRead?.ranges[1]).toMatchObject({ returnedEnd: 2, complete: true });
   expect(text(result)).toContain("2: late evidence");
-  expect(text(result)).toContain("ordinary read or grep");
-  expect(text(result)).not.toContain("1: x");
+  expect(text(result)).toContain(`\n1: ${"x".repeat(2000)}\n[Line 1 has ${length} characters; only its start is shown.`);
+  // Repeating the same read would show no more.
+  expect(text(result)).not.toContain("Continue with");
 });
 
 test("maximum range counts retain all region identities within the shared byte budget", async () => {

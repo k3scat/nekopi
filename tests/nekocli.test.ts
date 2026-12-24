@@ -294,6 +294,23 @@ test("read continuations use executable CLI ranges and retain the first source l
   } finally { await rm(root, { recursive: true, force: true }); }
 }, 30_000);
 
+test("a plain read of long text or a minified file is a preview that says how to go on", async () => {
+  const root = await workspace({ "log.txt": "entry\n".repeat(5_000), "min.js": "var a=1;".repeat(20_000) });
+  try {
+    const log = (await run(root, ["read", "log.txt"])).text;
+    expect(log.match(/^\d+: entry$/gmu)).toHaveLength(200);
+    expect(log).toContain("more lines in file. Run nek read 'log.txt' --lines 201-400 to continue.]");
+    expect((await run(root, ["read", "log.txt", "--limit", "900"])).text.match(/^\d+: entry$/gmu)).toHaveLength(900);
+    for (const args of [[], ["--lines", "1-1"], ["--limit", "5"]]) {
+      const { text } = await run(root, ["read", "min.js", ...args]);
+      expect(text).toContain("1: var a=1;var a=1;");
+      expect(text).toContain("[Line 1 has 160000 characters; only its start is shown.");
+      expect(text).not.toContain("do not exist");
+      expect(text.length).toBeLessThan(2_500);
+    }
+  } finally { await rm(root, { recursive: true, force: true }); }
+}, 30_000);
+
 test("patch applies several files at once and names the text it could not find", async () => {
   const root = await workspace({ "a.txt": "one\ntwo\nthree\n", "b.txt": "alpha\n" });
   try {

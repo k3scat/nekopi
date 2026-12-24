@@ -34,6 +34,14 @@ function count(symbols: readonly Symbol[], depth: number): number {
   return total;
 }
 
+/** A bounded map of these symbols, one line each. */
+export function mapOf(symbols: readonly Symbol[]): string[] {
+  const rendered: string[] = [];
+  render(symbols, 0, rendered, { left: MAX_SYMBOLS });
+  const omitted = count(symbols, 0) - rendered.length;
+  return omitted > 0 ? [...rendered, `(+${omitted} more; read a range for the rest)`] : rendered;
+}
+
 /** Omit the map when parsing is unavailable or finds no declarations. */
 export async function shapeOf(file: string, display: string): Promise<Shape | undefined> {
   let text: string;
@@ -44,13 +52,7 @@ export async function shapeOf(file: string, display: string): Promise<Shape | un
   try {
     const { symbols } = outlineOf(parsed.tree.rootNode, parsed.rules, { includeMembers: false });
     if (!symbols.length) return undefined;
-    const rendered: string[] = [];
-    render(symbols, 0, rendered, { left: MAX_SYMBOLS });
-    if (!rendered.length) return undefined;
-    const total = count(symbols, 0);
-    const omitted = total - rendered.length;
-    return { lines, text: [`Shape of ${display}, to read a range from:`, ...rendered,
-      ...(omitted > 0 ? [`(+${omitted} more; read a range for the rest)`] : [])].join("\n") };
+    return { lines, text: [`Shape of ${display}, to read a range from:`, ...mapOf(symbols)].join("\n") };
   } finally {
     parsed.tree.delete();
   }

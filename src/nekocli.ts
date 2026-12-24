@@ -10,6 +10,7 @@ import { search, SEARCH_PATH_LIMIT } from "./tools/search/core.ts";
 import { declarationsOf, describeDeclarations } from "./tools/read/declarations.ts";
 import { cliRangeLimits } from "./tools/read/cli-budget.ts";
 import { cliText as cliReadText, readSmallText, readTextSelection } from "./tools/read/cli-text.ts";
+import { UNBOUNDED_LINES } from "./tools/read/structure.ts";
 import { imageReadMarker } from "./tools/bash/image-bridge.ts";
 import { inside, resolveInside } from "./tools/workspace-path.ts";
 
@@ -293,10 +294,21 @@ async function dispatch(argv: string[], cwd: string,
         const small = await readSmallText(cwd, path);
         if (small) return { text: await cliReadText(small, path) };
       }
-      const { createReadBufferTool } = await import("./tools/read.ts");
-      const result = await createReadBufferTool(cwd).execute("nekocli",
-        { path, lineNumbers: true, ...(limit === undefined ? {} : { limit }) } as never,
+      const { createReadBufferTool, readSelection } = await import("./tools/read.ts");
+      const whole = (most?: number) => createReadBufferTool(cwd).execute("nekocli",
+        { path, lineNumbers: true, ...(most === undefined ? {} : { limit: most }) } as never,
         AbortSignal.timeout(TIMEOUT_MS), () => {}, { cwd } as never);
+      let result: Pick<Awaited<ReturnType<typeof whole>>, "content" | "details"> = await whole(limit);
+      const { truncation } = result.details ?? {};
+      if (truncation?.firstLineExceedsLimit) {
+        // Pi returns no part of such a line; a range shows how it starts.
+        const end = Math.min(limit || UNBOUNDED_LINES, truncation.totalLines);
+        result = await readSelection(cwd, {}, cliRangeLimits(path))(
+          { path, ranges: [{ start: 1, end }] }, AbortSignal.timeout(TIMEOUT_MS), { cwd });
+      } else if (limit === undefined && (result.details?.numberedRead?.sourceLinesReturned ?? 0) > UNBOUNDED_LINES) {
+        // Text without a grammar has no map, but its length was just as unknown.
+        result = await whole(UNBOUNDED_LINES);
+      }
       const body = await cliReadText(result, path);
       const bridge = await imageReadMarker(result);
       return { text: [body, bridge.note, bridge.marker].filter(Boolean).join("\n") };

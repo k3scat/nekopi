@@ -61,9 +61,12 @@ nek read src/parser.ts --symbol 'Parser > method parse'
 nek read --symbol parse
 ```
 
-Source lines are numbered. A long file returns its beginning and, when a grammar
-is available, a symbol map with declaration ranges. Use those ranges rather than
-guessing. `--limit N` changes the ordinary read's line limit.
+Source lines are numbered. A file over 200 lines returns its first 200 and, when a
+grammar is available, a symbol map with declaration ranges. Use those ranges rather
+than guessing. `--limit N` changes the ordinary read's line limit. `--symbol` does
+the same for a declaration over 300 lines, with a map of what is left. `--lines`
+returns what it names. A line too long for any output shows its start; use grep to
+find text in it.
 
 `--lines` uses inclusive, one-based ranges from one snapshot; overlaps merge.
 `--symbol` accepts declaration labels from grep, bare names, or `Owner/member`

@@ -269,3 +269,25 @@ test("labelFor reports the innermost symbol and nothing outside a declaration", 
   expect(labelFor(index, "src/a.ts", 9)).toBeUndefined();
   expect(labelFor(index, "missing.ts", 1)).toBeUndefined();
 });
+
+const nested = (count: number) => ["export function outer() {", ...Array.from({ length: count }, (_, index) => [
+  `  const step${index}: Step = (a) => {`, ...Array(27).fill("    work(a);"), "  };", `  const local${index} = 1;`]).flat(), "}"].join("\n") + "\n";
+
+test("a long symbol returns its start and a map of the rest", async () => {
+  const root = await fixture({ "a.ts": nested(12), "limit.ts": nested(9) });
+  const text = await read(root, { path: "a.ts", symbol: "outer" });
+  expect(text.match(/^\d+: /gmu)).toHaveLength(200);
+  expect(text).toContain("[function outer has 362 lines, 1-362; this is its start. Continue with nek read 'a.ts' --lines 201-362,"
+    + " or read a part of it:]\n182-210  const step6\n212-240  const step7\n");
+  expect(text).toEndWith("332-360  const step11");
+  // Close to the preview's own length, the rest is cheaper than another call.
+  const whole = await read(root, { path: "limit.ts", symbol: "outer" });
+  expect(whole).toEndWith("272: }");
+  expect(whole).not.toContain("Continue with");
+});
+
+test("a function held by a local is a symbol, and other locals are not", async () => {
+  const root = await fixture({ "a.ts": nested(2) });
+  expect(await read(root, { path: "a.ts", symbol: "step1" })).toContain("[Requested source lines 32-60]");
+  await expect(read(root, { path: "a.ts", symbol: "local1" })).rejects.toThrow('No symbol "local1"');
+});
