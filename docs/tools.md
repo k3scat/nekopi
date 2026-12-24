@@ -79,9 +79,15 @@ C#, C/C++ and shell. Files above 2 MiB are not parsed. Missing grammars remove
 labels and maps; ordinary text operations still work. A map shows at most 48
 symbols and two levels, not every declaration or local variable.
 
-Images are attached as Pi image blocks, not base64 shell output. A heavily
+PDFs and other binary files are refused, not printed.
+
+In NekoPi, images are attached as Pi image blocks, not base64 shell output. A heavily
 truncated shell chain can lose an image outside the bridge's first/last 2 MiB
 scan windows. If an attachment is missing, run `nek read path.png` alone.
+
+Under Claude Code, an image is printed as a bare `data:` URI, which Claude Code shows
+as a picture only when the Bash call prints nothing else. Read one image per call and
+chain nothing to it. Anywhere else, reading an image is an error.
 
 ## patch
 

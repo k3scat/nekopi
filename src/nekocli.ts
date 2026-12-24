@@ -8,10 +8,10 @@ import { applyBlocks, BLOCK_FORMAT, hasBlocks } from "./tools/edit/blocks.ts";
 import { findFiles } from "./tools/find/core.ts";
 import { search, SEARCH_PATH_LIMIT } from "./tools/search/core.ts";
 import { declarationsOf, describeDeclarations } from "./tools/read/declarations.ts";
-import { cliRangeLimits } from "./tools/read/cli-budget.ts";
+import { cliRangeLimits, shellQuote } from "./tools/read/cli-budget.ts";
 import { cliText as cliReadText, readSmallText, readTextSelection } from "./tools/read/cli-text.ts";
 import { UNBOUNDED_LINES } from "./tools/read/structure.ts";
-import { imageReadMarker } from "./tools/bash/image-bridge.ts";
+import { imageText } from "./tools/bash/image-bridge.ts";
 import { inside, resolveInside, workspaceRelative } from "./tools/workspace-path.ts";
 
 export { envelopeFiles } from "./tools/patch.ts";
@@ -151,6 +151,21 @@ async function withNearestPaths(cwd: string, path: string, message: string): Pro
   return near.length ? `${message}\nFiles with that name: ${near.join(", ")}` : message;
 }
 
+/** Refuse a file with no text to show, judged as Git does by a NUL among its first bytes. */
+async function refuseBinary(cwd: string, path: string): Promise<void> {
+  const target = resolve(cwd, path);
+  if (!(await stat(target).catch(() => undefined))?.isFile()) return;
+  const file = await open(target);
+  try {
+    const { buffer, bytesRead } = await file.read(Buffer.alloc(8000), 0, 8000, 0);
+    const head = buffer.subarray(0, bytesRead);
+    if (head.toString("latin1", 0, 5) === "%PDF-") {
+      throw new Error(`${path} is a PDF, which read cannot show. Extract its text with: pdftotext -layout ${shellQuote(path)} -`);
+    }
+    if (head.includes(0)) throw new Error(`${path} is a binary file, with no text to show`);
+  } finally { await file.close(); }
+}
+
 export async function runNekocli(argv: string[], cwd = process.cwd(),
   stdin: () => Promise<string> = readStdin): Promise<Result> {
   const named = argv[0];
@@ -285,9 +300,12 @@ async function dispatch(argv: string[], cwd: string,
         const input = { path,
           ...(symbol === undefined ? {} : { symbol }), ...(lines === undefined ? {} : { ranges: spans(lines) }),
         };
-        const result = await readTextSelection(cwd, input)
-          ?? await (await import("./tools/read.ts")).readSelection(cwd, {}, cliRangeLimits(path))(
-            input, AbortSignal.timeout(TIMEOUT_MS), { cwd });
+        let result = await readTextSelection(cwd, input);
+        if (!result) {
+          const { readSelection } = await import("./tools/read.ts");
+          result = await readSelection(cwd, {}, cliRangeLimits(path))(input, AbortSignal.timeout(TIMEOUT_MS), { cwd });
+          await refuseBinary(cwd, path);
+        }
         return { text: await cliReadText(result, path) };
       }
       if (limit === undefined) {
@@ -299,6 +317,9 @@ async function dispatch(argv: string[], cwd: string,
         { path, lineNumbers: true, ...(most === undefined ? {} : { limit: most }) } as never,
         AbortSignal.timeout(TIMEOUT_MS), () => {}, { cwd } as never);
       let result: Pick<Awaited<ReturnType<typeof whole>>, "content" | "details"> = await whole(limit);
+      const image = result.content.find(block => block.type === "image");
+      if (image) return { text: await imageText(path, await cliReadText(result, path), image) };
+      await refuseBinary(cwd, path);
       const { truncation } = result.details ?? {};
       if (truncation?.firstLineExceedsLimit) {
         // Pi returns no part of such a line; a range shows how it starts.
@@ -309,9 +330,7 @@ async function dispatch(argv: string[], cwd: string,
         // Text without a grammar has no map, but its length was just as unknown.
         result = await whole(UNBOUNDED_LINES);
       }
-      const body = await cliReadText(result, path);
-      const bridge = await imageReadMarker(result);
-      return { text: [body, bridge.note, bridge.marker].filter(Boolean).join("\n") };
+      return { text: await cliReadText(result, path) };
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
       const miss = /No symbol "([^"]+)" in /u.exec(message);

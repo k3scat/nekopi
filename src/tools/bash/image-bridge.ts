@@ -88,6 +88,15 @@ Promise<{ marker?: string; note?: string }> {
   }
 }
 
+/** Print an image so that the agent sees it: a signed marker under NekoPi, a bare data URI under Claude Code. */
+export async function imageText(path: string, text: string, image: ImageBlock): Promise<string> {
+  const bridge = await imageReadMarker({ content: [image] });
+  if (bridge.marker || bridge.note) return [text, bridge.note, bridge.marker].filter(Boolean).join("\n");
+  // Claude Code shows the picture only when a command prints nothing else.
+  if (process.env.CLAUDECODE) return `data:${image.mimeType};base64,${image.data}`;
+  throw new Error(`${path} is an image, which only NekoPi and Claude Code can show from a shell command`);
+}
+
 function signedRequest(payload: string, signature: string, session: string): ImageRequest | undefined {
   if (!key) return;
   const expected = createHmac("sha256", key).update(payload).digest();

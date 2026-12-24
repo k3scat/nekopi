@@ -62,6 +62,9 @@ Use the `nek` CLI on source files instead of rg, cat and sed: `nek grep`, `find`
 and `write` read stdin; use a quoted heredoc.
 ```
 
+`nek read` also shows images in Claude Code, if the command prints nothing else. For
+that, add: "To see an image, run `nek read <image>` alone in its Bash call."
+
 ### From source
 
 Use Bun **1.2.18** to install and build, Node **22.19+** to launch, and an
