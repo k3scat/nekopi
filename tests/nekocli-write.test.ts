@@ -119,6 +119,16 @@ test("every command takes an absolute path inside the workspace and shows it as 
   } finally { await rm(parent, { recursive: true, force: true }); }
 }, 30_000);
 
+test("write says whether it created a file or replaced one", async () => {
+  const cwd = await mkdtemp(join(tmpdir(), "nekocli-write-report-"));
+  const write = async (text: string) => (await runNekocli(["write", "src/a.ts"], cwd, async () => text)).text;
+  try {
+    expect(await write("one\ntwo\nthree\n")).toBe("Created src/a.ts (3 lines)");
+    expect(await write("one")).toBe("Replaced src/a.ts (1 line, was 3)");
+    expect(await readFile(join(cwd, "src/a.ts"), "utf8")).toBe("one");
+  } finally { await rm(cwd, { recursive: true, force: true }); }
+});
+
 const block = (old: string, fresh: string, size = 7) =>
   `${"<".repeat(size)} SEARCH\n${old}${"=".repeat(size)}\n${fresh}${">".repeat(size)} REPLACE\n`;
 

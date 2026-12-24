@@ -8,7 +8,7 @@ import { applyBlocks, BLOCK_FORMAT, hasBlocks } from "./tools/edit/blocks.ts";
 import { findFiles } from "./tools/find/core.ts";
 import { search, SEARCH_PATH_LIMIT } from "./tools/search/core.ts";
 import { declarationsOf, describeDeclarations } from "./tools/read/declarations.ts";
-import { cliRangeLimits, shellQuote } from "./tools/read/cli-budget.ts";
+import { cliRangeLimits, linesIn, shellQuote } from "./tools/read/cli-budget.ts";
 import { cliText as cliReadText, readSmallText, readTextSelection } from "./tools/read/cli-text.ts";
 import { UNBOUNDED_LINES } from "./tools/read/structure.ts";
 import { imageText } from "./tools/bash/image-bridge.ts";
@@ -410,8 +410,8 @@ async function dispatch(argv: string[], cwd: string,
     }
     const contents = await stdin();
     // A producer that failed upstream pipes nothing; do not let it erase the file.
-    const current = contents ? undefined : await stat(target).catch(() => undefined);
-    if (current?.isFile() && current.size) {
+    const current = await stat(target).catch(() => undefined);
+    if (!contents && current?.isFile() && current.size) {
       throw new Error(`write got empty stdin, so ${path} was left unchanged. To empty it on purpose: : > ${path}`);
     }
     let existing = dirname(target);
@@ -422,12 +422,15 @@ async function dispatch(argv: string[], cwd: string,
     await mkdir(dirname(target), { recursive: true });
     const parent = await realpath(dirname(target));
     if (!inside(root, parent)) throw new Error("write needs a path inside the workspace");
+    const before = current?.isFile() ? await readFile(target, "utf8") : undefined;
     // O_NOFOLLOW also covers a symlink substituted after the parent check.
     const handle = await open(target,
       constants.O_WRONLY | constants.O_CREAT | constants.O_TRUNC | constants.O_NOFOLLOW, 0o644);
     try { await handle.writeFile(contents, "utf8"); }
     finally { await handle.close(); }
-    return { text: `Wrote ${relative(root, target)} (${Buffer.byteLength(contents)} bytes)` };
+    const count = linesIn(contents), size = `${count} line${count === 1 ? "" : "s"}`;
+    return { text: before === undefined ? `Created ${relative(root, target)} (${size})`
+      : `Replaced ${relative(root, target)} (${size}, was ${linesIn(before)})` };
   }
 
   throw new Error(`unknown command ${JSON.stringify(command)}. Commands: ${COMMAND_NAMES.join(", ")}`);

@@ -25,7 +25,7 @@ export const COMMANDS: readonly Command[] = [
   { name: "patch", args: "[--check]", flags: ["--check", "-n", "--dry-run"],
     note: "unified diff on stdin; several files in one call; \"@@ 246\" pins a hunk to a line" },
   { name: "edit", args: "<file>", note: "SEARCH/REPLACE blocks on stdin, or [{\"oldText\": \"...\", \"newText\": \"...\"}]" },
-  { name: "write", args: "<file>", note: "contents on stdin" },
+  { name: "write", args: "<file>", note: "new file or full rewrite, on stdin" },
 ];
 
 export const COMMAND_NAMES: readonly string[] = COMMANDS.map(command => command.name);
