@@ -72,7 +72,7 @@ describe("the default shape", () => {
       expect(result?.role === "toolResult" && result.isError).toBe(false);
       const text = JSON.stringify(result);
       expect(text, "the model's shell could not find nek or nekocli").not.toContain("command not found");
-      expect(text.split("nekocli <command>")).toHaveLength(3);
+      expect(text.split("nek <command>")).toHaveLength(3);
       // Every command the prompt advertises is in the help it just received.
       for (const command of COMMAND_NAMES) {
         expect(text).toContain(`  ${command} `);

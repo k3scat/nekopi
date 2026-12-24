@@ -194,7 +194,7 @@ async function dispatch(argv: string[], cwd: string,
     const patterns = values("regexp", "-e");
     if (patterns.length > 1) throw new Error("grep takes one pattern; combine alternatives as 'a|b'");
     const [pattern, ...paths] = patterns.length ? [patterns[0]!, ...rest] : rest;
-    if (!pattern) throw new Error("grep needs a pattern. nekocli --help");
+    if (!pattern) throw new Error("grep needs a pattern. nek --help");
     if (context !== undefined && context > 20) throw new Error("grep: --context accepts 0-20 lines");
     if (paths.length > SEARCH_PATH_LIMIT) {
       throw new Error(`too many paths (${paths.length}; maximum ${SEARCH_PATH_LIMIT}). Search a parent directory with --glob, or split the call.`);
@@ -242,7 +242,7 @@ async function dispatch(argv: string[], cwd: string,
   if (command === "find") {
     const limit = count("limit");
     const [pattern, ...paths] = rest;
-    if (!pattern) throw new Error("find needs a glob. nekocli --help");
+    if (!pattern) throw new Error("find needs a glob. nek --help");
     const { existing, missing } = await searchRoots(cwd, paths);
     for (const path of existing) {
       // An unquoted glob arrives as file names, and its first match would be read as the pattern.
@@ -276,7 +276,7 @@ async function dispatch(argv: string[], cwd: string,
           input, AbortSignal.timeout(TIMEOUT_MS), { cwd });
       return { text: await cliReadText(result, only.path, prefix) };
     }
-    if (!path) throw new Error("read needs a file, or --symbol with a name. nekocli --help");
+    if (!path) throw new Error("read needs a file, or --symbol with a name. nek --help");
     try {
       if (symbol !== undefined && !await stat(resolve(cwd, path)).catch(() => undefined)) {
         throw new Error(`ENOENT: no such file: ${path}`);
@@ -339,7 +339,7 @@ async function dispatch(argv: string[], cwd: string,
   if (command === "edit") {
     positionals(command, rest, 1);
     const path = rest[0] && workspaceRelative(cwd, rest[0]);
-    if (!path) throw new Error("edit needs a file, and SEARCH/REPLACE blocks on stdin. nekocli --help");
+    if (!path) throw new Error("edit needs a file, and SEARCH/REPLACE blocks on stdin. nek --help");
     const piped = await stdin();
     if (!piped.trim()) throw new Error(`edit reads blocks on stdin:\n${BLOCK_FORMAT}`);
     const file = await resolveInside(cwd, path);
@@ -380,7 +380,7 @@ async function dispatch(argv: string[], cwd: string,
   if (command === "write") {
     positionals(command, rest, 1);
     const path = rest[0] && workspaceRelative(cwd, rest[0]);
-    if (!path) throw new Error("write needs a file, and its contents on stdin. nekocli --help");
+    if (!path) throw new Error("write needs a file, and its contents on stdin. nek --help");
     // `resolveInside` resolves symlinks, which a file being created does not
     // have yet, so the containment check is on the resolved parent instead.
     const root = await realpath(resolve(cwd));

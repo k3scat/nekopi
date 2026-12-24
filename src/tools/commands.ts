@@ -37,7 +37,7 @@ const SHOWN: Record<string, string> = {
   read: "[--lines A-B[,C-D]] [--symbol NAME] [--limit N]",
 };
 
-/** `nekocli --help`: every command, aligned. */
+/** `nek --help`: every command, aligned. */
 export function usage(): string {
   const left = COMMANDS.map(command => `  ${command.name} ${command.args}`);
   const width = Math.max(...left.map(text => text.length)) + 1;
@@ -45,5 +45,5 @@ export function usage(): string {
     const tail = [SHOWN[command.name], command.note].filter(Boolean).join("  ");
     return tail ? `${left[index]!.padEnd(width)}${tail}` : left[index]!;
   });
-  return `nekocli <command> [...]\n\n${rows.join("\n")}\n\nUse -- before positional patterns or paths that start with "-".\nOutput is capped and search hits name the symbol containing them.`;
+  return `nek <command> [...]\n\n${rows.join("\n")}\n\nUse -- before positional patterns or paths that start with "-".\nOutput is capped and search hits name the symbol containing them.`;
 }

@@ -35,7 +35,7 @@ test("help answers while stdin stays open", async () => {
       child.once("error", reject);
       child.once("close", () => resolve(stdout));
     }))));
-  for (const text of outputs) expect(text).toStartWith("nekocli <command>");
+  for (const text of outputs) expect(text).toStartWith("nek <command>");
 });
 
 test("the pinned Bun CLI agrees with Node for every command", async () => {

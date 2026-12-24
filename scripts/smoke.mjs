@@ -65,7 +65,7 @@ export async function runSmoke(args) {
     // Derive command coverage from the built CLI, not a second command list.
     const declared = (await runNekocli(["--help"])).text
       .split("\n").flatMap(line => /^  ([a-z]+) /u.exec(line)?.[1] ?? []);
-    assert.ok(declared.length >= 5, `nekocli --help listed ${declared.length} command(s).`);
+    assert.ok(declared.length >= 5, `nek --help listed ${declared.length} command(s).`);
     for (const name of ["nek", "nekocli"]) {
       const launcher = path.join(root, "bin", name);
       const probe = await new Promise((resolve, reject) => {
@@ -78,7 +78,7 @@ export async function runSmoke(args) {
         child.once("close", code => resolve({ code, out, err }));
       });
       assert.equal(probe.code, 0, `bin/${name} exited with ${probe.code}.\n${probe.err}`);
-      assert.match(probe.out, /^nekocli <command>/, `bin/${name} did not print its usage.`);
+      assert.match(probe.out, /^nek <command>/, `bin/${name} did not print its usage.`);
       for (const command of declared) {
         assert.match(probe.out, new RegExp(`^  ${command} `, "m"), `${name} --help omits ${command}.`);
       }

@@ -46,7 +46,7 @@ test("one command reaches search, find and read", async () => {
     "tsconfig.json": JSON.stringify({ compilerOptions: { strict: true } }),
   });
   try {
-    expect((await run(root, ["--help"])).text).toContain("nekocli <command>");
+    expect((await run(root, ["--help"])).text).toContain("nek <command>");
     // Search hits carry the symbol that contains them, which is the half of the
     // trade that pays for capping output.
     const grep = await run(root, ["grep", "add", "src", "--context", "1"]);
