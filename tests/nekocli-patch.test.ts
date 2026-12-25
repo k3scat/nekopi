@@ -317,3 +317,21 @@ test("wrong line counts in one file do not stop a patch to several, and a stale 
     for (const name of ["a", "b"]) expect(await readFile(join(cwd, `${name}.txt`), "utf8")).toBe("one\nTWO\nthree\n");
   } finally { await rm(cwd, { recursive: true, force: true }); }
 });
+
+test("a file header without its --- line is refused, not added as text", async () => {
+  const cwd = await mkdtemp(join(tmpdir(), "nekocli-lone-header-"));
+  const head = "--- a/a.txt\n+++ b/a.txt\n";
+  try {
+    for (const name of ["a", "b"]) await writeFile(join(cwd, `${name}.txt`), "one\n");
+    for (const [diff, line] of [
+      [`${head}@@\n one\n+++ b/a.txt\n`, 5],
+      [`${head}@@ -1 +1,2 @@\n one\n+++ b/a.txt\n`, 5],
+      [`${head}@@\n one\n+two\n+++ b/b.txt\n@@\n-one\n+uno\n`, 6],
+    ] as const) await expect(patch(cwd, diff)).rejects.toThrow(`nothing was applied: line ${line} of the patch`);
+    expect(await readFile(join(cwd, "a.txt"), "utf8")).toBe("one\n");
+
+    // C source can add a line that starts with ++, and a saved diff holds such headers.
+    await patch(cwd, `${head}@@ -1 +1,3 @@\n one\n+++ b;\n++++ b/x.txt\n`);
+    expect(await readFile(join(cwd, "a.txt"), "utf8")).toBe("one\n++ b;\n+++ b/x.txt\n");
+  } finally { await rm(cwd, { recursive: true, force: true }); }
+});

@@ -32,6 +32,15 @@ async function strays(cwd: string, diff: string): Promise<boolean> {
   });
 }
 
+/** A file header with no `--- ` line above it would be added to the file above as text. */
+function refuseLoneHeader(diff: string): void {
+  const lone = /(?<!^--- [^\n]*\n)^\+\+\+ b\/[^\r\n]*/mu.exec(diff);
+  if (!lone) return;
+  const line = diff.slice(0, lone.index).split("\n").length;
+  throw new Error(`nothing was applied: line ${line} of the patch, ${JSON.stringify(lone[0].slice(0, 120))}, is a file header`
+    + " with no --- line above it. Remove it, or add that line to start a new file.");
+}
+
 /** Rewrite a unified diff as an envelope, so that its hunks are placed by their text. */
 function asEnvelope(diff: string): string | undefined {
   const unsupported = "patch can delete or rename a file, or change its mode, only when every hunk in the diff has"
@@ -61,6 +70,7 @@ function localHeaders(cwd: string, diff: string): string {
 /** Apply unified diffs directly; envelopes are validated and converted first. */
 export async function applyPatch(cwd: string, input: string, check = false): Promise<PatchResult> {
   if (!input.trim()) throw new Error("patch reads a unified diff on stdin");
+  refuseLoneHeader(input);
   let envelope = envelopeFiles(input);
   // Without an opening line, a closing one is a leftover.
   const cleaned = envelope ? input : localHeaders(cwd, input.replace(/^\*\*\* End Patch[ \t\r]*\n?/gmu, ""));
