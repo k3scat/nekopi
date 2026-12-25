@@ -3,9 +3,10 @@ import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { runNekocli } from "../../src/nekocli.ts";
+import { nekInClaudeCode } from "../helpers/environment.ts";
 
 const PNG = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==";
-const VARIABLES = ["CLAUDECODE", "NEKOPI_IMAGE_BRIDGE_KEY", "NEKOPI_IMAGE_BRIDGE_DIR"];
+const VARIABLES = ["NEKOPI_IMAGE_BRIDGE_KEY", "NEKOPI_IMAGE_BRIDGE_DIR"];
 const saved = VARIABLES.map(name => [name, process.env[name]] as const);
 let cwd = "";
 
@@ -24,8 +25,7 @@ afterEach(async () => {
 
 test("an image is a bare data URI under Claude Code and an error where nothing can show it", async () => {
   await expect(runNekocli(["read", "a.png"], cwd)).rejects.toThrow("a.png is an image");
-  process.env.CLAUDECODE = "1";
-  expect((await runNekocli(["read", "a.png"], cwd)).text).toMatch(/^data:image\/png;base64,[A-Za-z0-9+/]+=*$/u);
+  expect(nekInClaudeCode(cwd, ["read", "a.png"])).toMatch(/^data:image\/png;base64,[A-Za-z0-9+/]+=*\n$/u);
 });
 
 test("read refuses PDFs and other binary files, whole or by line", async () => {
@@ -35,6 +35,6 @@ test("read refuses PDFs and other binary files, whole or by line", async () => {
   for (const range of [[], ["--lines", "1-1"]]) {
     await expect(runNekocli(["read", "a.pdf", ...range], cwd)).rejects.toThrow("pdftotext");
     await expect(runNekocli(["read", "a.bin", ...range], cwd)).rejects.toThrow("binary file");
-    expect((await runNekocli(["read", "latin1.txt", ...range], cwd)).text).toContain("1: caf");
+    expect((await runNekocli(["read", "latin1.txt", ...range], cwd)).text).toContain("\ncaf");
   }
 });

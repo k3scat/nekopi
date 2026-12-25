@@ -64,7 +64,7 @@ test("one command reaches search, find and read", async () => {
       .toEqual(["src/m.ts", "src/u.ts"]);
     // A declaration by name, which is not a parameter on the `read` tool.
     expect((await run(root, ["read", "src/m.ts", "--symbol", "add"])).text).toContain("export function add");
-    expect((await run(root, ["read", "src/m.ts", "--lines", "1-2"])).text).toContain("1: export function add");
+    expect((await run(root, ["read", "src/m.ts", "--lines", "1-2"])).text).toContain("\nexport function add");
     await expect(run(root, ["read", "src/m.ts", "--lines", "1-2", "--symbol", "add"]))
       .rejects.toThrow("use one of them");
     // A guessed path was 18 of 61 failed reads in a measured batch, and ENOENT
@@ -276,7 +276,7 @@ test("read continuations use executable CLI ranges and retain the first source l
     `export function step${index}() { return "${"x".repeat(300)}"; }`).join("\n") + "\n";
   const root = await workspace({ "big.ts": source, "it's.ts": source });
   try {
-    const first = await run(root, ["read", "big.ts"]);
+    const first = await run(root, ["read", "big.ts", "-n"]);
     expect(Buffer.byteLength(first.text)).toBeLessThanOrEqual(48 * 1024);
     expect(first.text).toStartWith('File "big.ts"\nSource lines 1-');
     expect(first.text).toContain("1: export function step0()");
@@ -291,7 +291,7 @@ test("read continuations use executable CLI ranges and retain the first source l
     expect(limited.text).toContain("nek read 'it'\\''s.ts' --lines 6-");
     expect(limited.text).not.toContain("Use offset=");
 
-    const selected = await run(root, ["read", "big.ts", "--lines", "1-350"]);
+    const selected = await run(root, ["read", "big.ts", "-n", "--lines", "1-350"]);
     expect(Buffer.byteLength(selected.text)).toBeLessThanOrEqual(48 * 1024);
     expect(selected.text).toContain("1: export function step0()");
     expect(selected.text).toMatch(/Continue with nek read 'big\.ts' --lines \d+-350/u);
@@ -303,12 +303,12 @@ test("a plain read of long text or a minified file is a preview that says how to
   const root = await workspace({ "log.txt": "entry\n".repeat(5_000), "min.js": "var a=1;".repeat(20_000) });
   try {
     const log = (await run(root, ["read", "log.txt"])).text;
-    expect(log.match(/^\d+: entry$/gmu)).toHaveLength(200);
+    expect(log.match(/^entry$/gmu)).toHaveLength(200);
     expect(log).toContain("more lines in file. Run nek read 'log.txt' --lines 201-400 to continue.]");
-    expect((await run(root, ["read", "log.txt", "--limit", "900"])).text.match(/^\d+: entry$/gmu)).toHaveLength(900);
+    expect((await run(root, ["read", "log.txt", "--limit", "900"])).text.match(/^entry$/gmu)).toHaveLength(900);
     for (const args of [[], ["--lines", "1-1"], ["--limit", "5"]]) {
       const { text } = await run(root, ["read", "min.js", ...args]);
-      expect(text).toContain("1: var a=1;var a=1;");
+      expect(text).toContain("\nvar a=1;var a=1;");
       expect(text).toContain("[Line 1 has 160000 characters; only its start is shown.");
       expect(text).not.toContain("do not exist");
       expect(text.length).toBeLessThan(2_500);

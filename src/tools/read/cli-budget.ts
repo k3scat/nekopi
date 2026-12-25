@@ -1,6 +1,19 @@
+import { fstatSync } from "node:fs";
+
+const inClaudeCode = () => !!process.env.CLAUDECODE && !process.env.NEKOPI_IMAGE_BRIDGE_KEY;
+
+/** What earlier commands in the same Claude Code Bash call printed. It sends both streams to one file. */
+export function alreadyPrinted(): number {
+  if (!inClaudeCode()) return 0;
+  try {
+    const out = fstatSync(1), err = fstatSync(2);
+    return out.isFile() && out.ino === err.ino && out.dev === err.dev ? out.size : 0;
+  } catch { return 0; }
+}
+
 /** Pi shows 50 KiB of a Bash call. Claude Code replaces more than 30,000 bytes with a 2 KB preview. */
 export function cliMaxBytes(): number {
-  return process.env.CLAUDECODE && !process.env.NEKOPI_IMAGE_BRIDGE_KEY ? 28_000 : 48 * 1024;
+  return inClaudeCode() ? Math.max(0, 28_000 - alreadyPrinted()) : 48 * 1024;
 }
 export const CLI_READ_MAX_LINES = 1900;
 const CLI_RANGE_MAX_LINES = 1800;

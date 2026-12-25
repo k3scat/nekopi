@@ -42,7 +42,7 @@ both. So does a regex repaired by taking its brackets literally, which the outpu
 A missing path or a pattern that cannot be repaired exits nonzero.
 
 Limits: 64 paths, 16 glob rules, up to 20 context lines, 100 results by default
-(`--limit N` changes this). Output is capped at 48 KiB, or 28 KB under Claude Code; the ripgrep stream at
+(`--limit N` changes this, up to 1000). Output is capped at 48 KiB, or 28 KB under Claude Code; the ripgrep stream at
 8 MiB. Long lines are clipped around matches. Declaration labels are attempted
 for at most 24 matching files; an absent label is not a classification.
 
@@ -66,7 +66,7 @@ nek read src/parser.ts --symbol 'Parser > method parse'
 nek read --symbol parse
 ```
 
-Source lines are numbered. A file over 200 lines returns its first 200 and, when a
+Output is the plain source under a heading that names its lines; `-n` numbers them. A file over 200 lines returns its first 200 and, when a
 grammar is available, a symbol map with declaration ranges. Use those ranges rather
 than guessing. `--limit N` changes the ordinary read's line limit. `--symbol` does
 the same for a declaration over 300 lines, with a map of what is left. `--lines`
@@ -80,6 +80,8 @@ identifier searches candidate files across the workspace, with reported limits.
 Use `--lines` or `--symbol`, not both, and with one file. Text output is bounded to
 48 KiB, or 28 KB under Claude Code, which hides most of a larger result. Several files
 share that limit: one that does not fit beside the others is named, with the command to read it.
+Commands chained in one Claude Code call share it too; one with no room left says that it
+did not run.
 
 Syntax support covers TypeScript, TSX/JSX, JavaScript, Python, Go, Rust, Java,
 C#, C/C++ and shell. Files above 2 MiB are not parsed. Missing grammars remove
@@ -87,7 +89,7 @@ labels and maps; ordinary text operations still work. A map shows at most 48
 symbols and two levels, not every declaration or local variable.
 
 PDFs and other binary files are refused, not printed. Notebooks print as their JSON
-source, whose line numbers `patch` and `edit` need.
+source, whose text `patch` and `edit` have to match.
 
 In NekoPi, images are attached as Pi image blocks, not base64 shell output. A heavily
 truncated shell chain can lose an image outside the bridge's first/last 2 MiB

@@ -34,10 +34,10 @@ export function cliReadText(result: ReadResult, path: string, prefix = ""): stri
   const whole = prefix + text, maxBytes = cliMaxBytes();
   if (Buffer.byteLength(whole) <= maxBytes && linesIn(whole) <= CLI_READ_MAX_LINES) return whole;
 
-  const prefixWindow = truncateHead(prefix, { maxBytes: 4 * 1024, maxLines: 100 });
+  const prefixWindow = truncateHead(prefix, { maxBytes: Math.min(4 * 1024, maxBytes >> 2), maxLines: 100 });
   const front = prefixWindow.content + (prefixWindow.truncated ? "\n[Declaration list limited; select a file to narrow it.]\n" : "");
   const parts = shapePart(text);
-  const shapeWindow = truncateHead(parts.shape, { maxBytes: 8 * 1024, maxLines: 80 });
+  const shapeWindow = truncateHead(parts.shape, { maxBytes: Math.min(8 * 1024, maxBytes >> 2), maxLines: 80 });
   const shape = shapeWindow.content + (shapeWindow.truncated ? "\n[Symbol map limited; read a narrower range.]" : "");
   const quoted = shellQuote(path);
   let budget = maxBytes - Buffer.byteLength(front + shape) - Buffer.byteLength(quoted) - 256;

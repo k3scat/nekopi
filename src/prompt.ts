@@ -19,7 +19,7 @@ export const NEKOCLI_GUIDANCE = `Use bash for shell work. Source operations are 
 
   nek grep <regex> [paths...] [--glob G] [--context N] [--limit N] [--files]
   nek find <glob> [paths...]
-  nek read <files...> [--lines A-B[,C-D]] [--symbol NAME]
+  nek read <files...> [-n] [--lines A-B[,C-D]] [--symbol NAME]
   nek patch              # diff on stdin, several files; \`&& go test ...\` runs only if it applied
   nek edit <file>        # <<<<<<< SEARCH, =======, >>>>>>> REPLACE blocks on stdin
   nek write <file>       # new file or full rewrite, on stdin

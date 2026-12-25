@@ -8,7 +8,7 @@ import { applyBlocks, BLOCK_FORMAT, hasBlocks } from "./tools/edit/blocks.ts";
 import { findFiles } from "./tools/find/core.ts";
 import { search, SEARCH_PATH_LIMIT } from "./tools/search/core.ts";
 import { declarationsOf, describeDeclarations } from "./tools/read/declarations.ts";
-import { cliMaxBytes, cliRangeLimits, linesIn, shellQuote } from "./tools/read/cli-budget.ts";
+import { alreadyPrinted, cliMaxBytes, cliRangeLimits, linesIn, shellQuote } from "./tools/read/cli-budget.ts";
 import { cliText as cliReadText, readSmallText, readTextSelection } from "./tools/read/cli-text.ts";
 import { UNBOUNDED_LINES } from "./tools/read/structure.ts";
 import { imageText } from "./tools/bash/image-bridge.ts";
@@ -19,6 +19,9 @@ export { envelopeFiles } from "./tools/patch.ts";
 const TIMEOUT_MS = 120_000;
 
 const USAGE = usage();
+/** Less room than this shows too little to be worth cutting a result for. */
+const MIN_ROOM = 4_000;
+const MAX_RESULTS = 1000;
 
 interface Result { text: string; failed?: boolean }
 
@@ -189,8 +192,7 @@ export async function runNekocli(argv: string[], cwd = process.cwd(),
 }
 
 /** Read whole files under one output cap. A file that does not fit beside the others is named. */
-async function readFiles(cwd: string, paths: string[], limit?: number): Promise<{ text: string; failed?: boolean }> {
-  const options = limit === undefined ? [] : ["--limit", String(limit)];
+async function readFiles(cwd: string, paths: string[], options: string[]): Promise<Result> {
   const shown: string[] = [], left: string[] = [], missed: string[] = [];
   let room = cliMaxBytes() - Buffer.byteLength(paths.map(shellQuote).join(" ")) - 100;
   for (const path of paths) {
@@ -215,9 +217,15 @@ async function dispatch(argv: string[], cwd: string,
   const asksHelp = (argument?: string) => argument === "--help" || argument === "-h";
   if (!command || command === "help" || asksHelp(command) || asksHelp(rest[0])) return { text: USAGE };
   const { value, values, present, count } = flags(rest, command);
+  if (["grep", "find", "read"].includes(command) && cliMaxBytes() < MIN_ROOM) {
+    return { text: `[Output limit: this Bash call is full, so nek ${argv.join(" ").slice(0, 300)} did not run. Give it its own call.]` };
+  }
+  // Both searches return 100 results unless told otherwise.
+  const results = () => Math.min(count("limit") ?? 100, MAX_RESULTS);
+  const stopped = () => (count("limit") ?? 0) > MAX_RESULTS ? `\n--limit stops at ${MAX_RESULTS}.` : "";
 
   if (command === "grep") {
-    const globs = values("glob", "-g"), limit = count("limit");
+    const globs = values("glob", "-g"), limit = results();
     // ripgrep habits: -n is already the output format, and -A/-B/-C widen to symmetric context.
     const around = ["-C", "-A", "-B"].flatMap(short => values("", short)).map(text => {
       const lines = Number(text);
@@ -244,7 +252,7 @@ async function dispatch(argv: string[], cwd: string,
       ...(existing.length ? { path: existing.length === 1 ? existing[0] : existing } : {}),
       ...(globs.length ? { glob: globs.length === 1 ? globs[0]! : globs } : {}),
       ...(context === undefined ? {} : { context }),
-      ...(limit === undefined ? {} : { limit }),
+      limit,
       ...(files ? { outputMode: "files" as const } : {}), ...(ignoreCase ? { ignoreCase: true } : {}),
       ...(fixed ? { literal: true } : {}), ...(word ? { wordRegexp: true } : {}),
     }, { maxOutputBytes: cliMaxBytes() }, AbortSignal.timeout(TIMEOUT_MS));
@@ -265,6 +273,7 @@ async function dispatch(argv: string[], cwd: string,
     if (!fixed && pattern.includes("\\|") && /^No match/mu.test(text)) {
       text += "\n\\| matches a literal pipe here. For alternatives, use a|b.";
     }
+    text += stopped();
     if (asked !== context) text += "\n--context stops at 20 lines. Use read --lines for more.";
     if (missing) {
       text = text.replace(/^No matches found\.$/mu, "No matches found in existing paths.");
@@ -275,7 +284,7 @@ async function dispatch(argv: string[], cwd: string,
   }
 
   if (command === "find") {
-    const limit = count("limit");
+    const limit = results();
     const [pattern, ...paths] = rest;
     if (!pattern) throw new Error("find needs a glob. nek --help");
     const { existing, missing } = await searchRoots(cwd, paths);
@@ -286,17 +295,18 @@ async function dispatch(argv: string[], cwd: string,
       }
     }
     const result = await findFiles(cwd,
-      { pattern, ...(existing.length ? { path: existing } : {}), ...(limit === undefined ? {} : { limit }) },
-      {}, AbortSignal.timeout(TIMEOUT_MS));
-    const text = missing ? `${textOf(result)}\nIncomplete: ${missing}` : textOf(result);
+      { pattern, ...(existing.length ? { path: existing } : {}), limit },
+      { maxOutputBytes: cliMaxBytes() }, AbortSignal.timeout(TIMEOUT_MS));
+    const text = textOf(result) + stopped() + (missing ? `\nIncomplete: ${missing}` : "");
     return result.isError || missing ? { text, failed: true } : { text };
   }
 
   if (command === "read") {
-    const lines = value("lines"), symbol = value("symbol"), limit = count("limit");
+    const lines = value("lines"), symbol = value("symbol"), limit = count("limit"), numbered = present("n");
+    const shown = (text: string) => ({ text: numbered ? text : text.replace(/^\d+: /gmu, "") });
     if (rest.length > 1) {
       if (lines !== undefined || symbol !== undefined) throw new Error("--lines and --symbol take one file");
-      return readFiles(cwd, rest, limit);
+      return readFiles(cwd, rest, [...(limit === undefined ? [] : ["--limit", String(limit)]), ...(numbered ? ["-n"] : [])]);
     }
     const path = rest[0] && workspaceRelative(cwd, rest[0]);
     if (lines !== undefined && symbol !== undefined) {
@@ -312,7 +322,7 @@ async function dispatch(argv: string[], cwd: string,
       const result = await readTextSelection(cwd, input, prefix)
         ?? await (await import("./tools/read.ts")).readSelection(cwd, {}, cliRangeLimits(only.path, prefix))(
           input, AbortSignal.timeout(TIMEOUT_MS), { cwd });
-      return { text: await cliReadText(result, only.path, prefix) };
+      return shown(await cliReadText(result, only.path, prefix));
     }
     if (!path) throw new Error("read needs a file, or --symbol with a name. nek --help");
     try {
@@ -329,11 +339,11 @@ async function dispatch(argv: string[], cwd: string,
           result = await readSelection(cwd, {}, cliRangeLimits(path))(input, AbortSignal.timeout(TIMEOUT_MS), { cwd });
           await refuseBinary(cwd, path);
         }
-        return { text: await cliReadText(result, path) };
+        return shown(await cliReadText(result, path));
       }
       if (limit === undefined) {
         const small = await readSmallText(cwd, path);
-        if (small) return { text: await cliReadText(small, path) };
+        if (small) return shown(await cliReadText(small, path));
       }
       const { createReadBufferTool, readSelection } = await import("./tools/read.ts");
       const whole = (most?: number) => createReadBufferTool(cwd).execute("nekocli",
@@ -341,6 +351,7 @@ async function dispatch(argv: string[], cwd: string,
         AbortSignal.timeout(TIMEOUT_MS), () => {}, { cwd } as never);
       let result: Pick<Awaited<ReturnType<typeof whole>>, "content" | "details"> = await whole(limit);
       const image = result.content.find(block => block.type === "image");
+      if (image && alreadyPrinted()) throw new Error(`${path} is an image, which needs a Bash call that prints nothing else`);
       if (image) return { text: await imageText(path, await cliReadText(result, path), image) };
       await refuseBinary(cwd, path);
       const { truncation } = result.details ?? {};
@@ -353,7 +364,7 @@ async function dispatch(argv: string[], cwd: string,
         // Text without a grammar has no map, but its length was just as unknown.
         result = await whole(UNBOUNDED_LINES);
       }
-      return { text: await cliReadText(result, path) };
+      return shown(await cliReadText(result, path));
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
       const miss = /No symbol "([^"]+)" in /u.exec(message);

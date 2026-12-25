@@ -19,9 +19,9 @@ export const COMMANDS: readonly Command[] = [
     valueFlags: ["--glob", "-g", "--context", "-C", "-A", "-B", "--limit", "-e", "--regexp"],
     note: "one pattern, positional or -e/--regexp; -F/--fixed searches literal text" },
   { name: "find", args: "<glob> [paths...]", flags: ["--limit"], valueFlags: ["--limit"] },
-  { name: "read", args: "[files...]", flags: ["--lines", "--symbol", "--limit"],
+  { name: "read", args: "[files...]", flags: ["--lines", "--symbol", "--limit", "-n"],
     valueFlags: ["--lines", "--symbol", "--limit"],
-    note: "--symbol accepts grep declaration labels with a file; without a file, searches bare names" },
+    note: "-n numbers the lines; --symbol accepts grep declaration labels with a file; without a file, searches bare names" },
   { name: "patch", args: "[--check]", flags: ["--check", "-n", "--dry-run"],
     note: "unified diff on stdin; several files in one call; \"@@ 246\" pins a hunk to a line" },
   { name: "edit", args: "<file>", note: "SEARCH/REPLACE blocks on stdin, or [{\"oldText\": \"...\", \"newText\": \"...\"}]" },
@@ -34,7 +34,7 @@ export const COMMAND_NAMES: readonly string[] = COMMANDS.map(command => command.
 const SHOWN: Record<string, string> = {
   grep: "[-e PATTERN|--regexp PATTERN] [--glob G|-g G] [--context N] [--limit N] [--files] [-i] [-F] [-w]",
   find: "[--limit N]",
-  read: "[--lines A-B[,C-D]] [--symbol NAME] [--limit N]",
+  read: "[-n] [--lines A-B[,C-D]] [--symbol NAME] [--limit N]",
 };
 
 /** `nek --help`: every command, aligned. */
