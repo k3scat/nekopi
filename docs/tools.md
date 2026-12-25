@@ -41,8 +41,8 @@ Unlike `rg`, a search with no match exits zero, so `nek grep ... && nek read ...
 both. So does a regex repaired by taking its brackets literally, which the output says.
 A missing path or a pattern that cannot be repaired exits nonzero.
 
-Limits: 64 paths, 16 glob rules, 0–20 context lines, 100 results by default
-(`--limit N` changes this). Output is capped at 50 KiB; the ripgrep stream at
+Limits: 64 paths, 16 glob rules, up to 20 context lines, 100 results by default
+(`--limit N` changes this). Output is capped at 48 KiB, or 28 KB under Claude Code; the ripgrep stream at
 8 MiB. Long lines are clipped around matches. Declaration labels are attempted
 for at most 24 matching files; an absent label is not a classification.
 
@@ -61,6 +61,7 @@ output is capped at 16 KiB. Quote the glob: paths after it must be directories.
 ```sh
 nek read src/parser.ts
 nek read src/parser.ts --lines 20-60,100-120
+nek read src/parser.ts src/lexer.ts
 nek read src/parser.ts --symbol 'Parser > method parse'
 nek read --symbol parse
 ```
@@ -76,7 +77,9 @@ find text in it.
 `--symbol` accepts declaration labels from grep, bare names, or `Owner/member`
 and `Owner.member`. An ambiguous match lists candidates. Without a file, a bare
 identifier searches candidate files across the workspace, with reported limits.
-Use `--lines` or `--symbol`, not both. Text output is bounded to 48 KiB.
+Use `--lines` or `--symbol`, not both, and with one file. Text output is bounded to
+48 KiB, or 28 KB under Claude Code, which hides most of a larger result. Several files
+share that limit: one that does not fit beside the others is named, with the command to read it.
 
 Syntax support covers TypeScript, TSX/JSX, JavaScript, Python, Go, Rust, Java,
 C#, C/C++ and shell. Files above 2 MiB are not parsed. Missing grammars remove

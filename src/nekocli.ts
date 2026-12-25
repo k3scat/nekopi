@@ -8,7 +8,7 @@ import { applyBlocks, BLOCK_FORMAT, hasBlocks } from "./tools/edit/blocks.ts";
 import { findFiles } from "./tools/find/core.ts";
 import { search, SEARCH_PATH_LIMIT } from "./tools/search/core.ts";
 import { declarationsOf, describeDeclarations } from "./tools/read/declarations.ts";
-import { cliRangeLimits, linesIn, shellQuote } from "./tools/read/cli-budget.ts";
+import { cliMaxBytes, cliRangeLimits, linesIn, shellQuote } from "./tools/read/cli-budget.ts";
 import { cliText as cliReadText, readSmallText, readTextSelection } from "./tools/read/cli-text.ts";
 import { UNBOUNDED_LINES } from "./tools/read/structure.ts";
 import { imageText } from "./tools/bash/image-bridge.ts";
@@ -188,6 +188,26 @@ export async function runNekocli(argv: string[], cwd = process.cwd(),
   }
 }
 
+/** Read whole files under one output cap. A file that does not fit beside the others is named. */
+async function readFiles(cwd: string, paths: string[], limit?: number): Promise<{ text: string; failed?: boolean }> {
+  const options = limit === undefined ? [] : ["--limit", String(limit)];
+  const shown: string[] = [], left: string[] = [], missed: string[] = [];
+  let room = cliMaxBytes() - Buffer.byteLength(paths.map(shellQuote).join(" ")) - 100;
+  for (const path of paths) {
+    let text: string;
+    try { text = (await dispatch(["read", ...options, "--", path], cwd, async () => "")).text.trimEnd(); }
+    catch (error) { missed.push(error instanceof Error ? error.message : String(error)); continue; }
+    if (text.startsWith("data:image/")) { missed.push(`${path} is an image; read it alone`); continue; }
+    const bytes = Buffer.byteLength(text) + 2;
+    if (shown.length && bytes > room) { left.push(shellQuote(path)); continue; }
+    shown.push(text);
+    room -= bytes;
+  }
+  if (left.length) shown.push(`[Output limit: ${left.length} file(s) not shown. Run nek read ${[...options, ...left].join(" ")}]`);
+  if (missed.length) shown.push(`Incomplete: ${missed.join("\n")}`);
+  return { text: shown.join("\n\n"), ...(missed.length ? { failed: true } : {}) };
+}
+
 async function dispatch(argv: string[], cwd: string,
   stdin: () => Promise<string>): Promise<Result> {
   const rest = [...argv];
@@ -204,14 +224,14 @@ async function dispatch(argv: string[], cwd: string,
       if (!Number.isSafeInteger(lines) || lines < 0) throw new Error("grep: -A, -B and -C take a whole number");
       return lines;
     });
-    const context = around.length ? Math.max(count("context") ?? 0, ...around) : count("context");
+    const asked = around.length ? Math.max(count("context") ?? 0, ...around) : count("context");
+    const context = asked === undefined ? undefined : Math.min(asked, 20);
     const files = present("files", "l"), ignoreCase = present("i", "ignore-case");
     const fixed = present("F", "fixed"), word = present("w");
     const patterns = values("regexp", "-e");
     if (patterns.length > 1) throw new Error("grep takes one pattern; combine alternatives as 'a|b'");
     const [pattern, ...paths] = patterns.length ? [patterns[0]!, ...rest] : rest;
     if (!pattern) throw new Error("grep needs a pattern. nek --help");
-    if (context !== undefined && context > 20) throw new Error("grep: --context accepts 0-20 lines");
     if (paths.length > SEARCH_PATH_LIMIT) {
       throw new Error(`too many paths (${paths.length}; maximum ${SEARCH_PATH_LIMIT}). Search a parent directory with --glob, or split the call.`);
     }
@@ -219,9 +239,7 @@ async function dispatch(argv: string[], cwd: string,
       throw new Error("search input exceeds 64 KiB. Narrow the paths or pattern.");
     }
     const { existing, missing } = await searchRoots(cwd, paths);
-    // Reserve space for the incomplete-scope notice without relaxing the
-    // search tool's 50 KiB output cap.
-    const scan = (regex: string, noted: boolean) => search(cwd, {
+    const scan = (regex: string) => search(cwd, {
       pattern: regex,
       ...(existing.length ? { path: existing.length === 1 ? existing[0] : existing } : {}),
       ...(globs.length ? { glob: globs.length === 1 ? globs[0]! : globs } : {}),
@@ -229,12 +247,12 @@ async function dispatch(argv: string[], cwd: string,
       ...(limit === undefined ? {} : { limit }),
       ...(files ? { outputMode: "files" as const } : {}), ...(ignoreCase ? { ignoreCase: true } : {}),
       ...(fixed ? { literal: true } : {}), ...(word ? { wordRegexp: true } : {}),
-    }, noted ? { maxOutputBytes: 49 * 1024 } : {}, AbortSignal.timeout(TIMEOUT_MS));
-    let result = await scan(pattern, !!missing), note = "";
+    }, { maxOutputBytes: cliMaxBytes() }, AbortSignal.timeout(TIMEOUT_MS));
+    let result = await scan(pattern), note = "";
     const invalid = !fixed && result.isError && result.details.errors.some(error => error.includes("regex parse error"));
     const repaired = invalid ? literalBrackets(pattern) : pattern;
     if (repaired !== pattern) {
-      const retried = await scan(repaired, true);
+      const retried = await scan(repaired);
       if (!retried.isError) {
         result = retried;
         note = `Invalid regex, so brackets were taken literally: ${repaired.slice(0, 200)}\n`;
@@ -247,6 +265,7 @@ async function dispatch(argv: string[], cwd: string,
     if (!fixed && pattern.includes("\\|") && /^No match/mu.test(text)) {
       text += "\n\\| matches a literal pipe here. For alternatives, use a|b.";
     }
+    if (asked !== context) text += "\n--context stops at 20 lines. Use read --lines for more.";
     if (missing) {
       text = text.replace(/^No matches found\.$/mu, "No matches found in existing paths.");
       text += `\nIncomplete: ${missing}`;
@@ -275,7 +294,10 @@ async function dispatch(argv: string[], cwd: string,
 
   if (command === "read") {
     const lines = value("lines"), symbol = value("symbol"), limit = count("limit");
-    positionals(command, rest, 1);
+    if (rest.length > 1) {
+      if (lines !== undefined || symbol !== undefined) throw new Error("--lines and --symbol take one file");
+      return readFiles(cwd, rest, limit);
+    }
     const path = rest[0] && workspaceRelative(cwd, rest[0]);
     if (lines !== undefined && symbol !== undefined) {
       throw new Error("--lines and --symbol select source differently; use one of them");

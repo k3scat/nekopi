@@ -176,3 +176,13 @@ test("edit names the malformed marker, and longer markers carry text that contai
     expect(await readFile(file, "utf8")).toBe("Title\nours\n");
   } finally { await rm(cwd, { recursive: true, force: true }); }
 });
+
+test("edit points to JSON when a block's text is only part of a line", async () => {
+  const cwd = await mkdtemp(join(tmpdir(), "nekocli-edit-partial-"));
+  try {
+    await writeFile(join(cwd, "a.md"), "a long line of prose\n");
+    const result = await runNekocli(["edit", "a.md"], cwd, async () => block("long line\n", "short line\n"));
+    expect(result.failed).toBe(true);
+    expect(result.text).toContain("part of a longer line");
+  } finally { await rm(cwd, { recursive: true, force: true }); }
+});

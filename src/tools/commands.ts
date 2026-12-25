@@ -19,7 +19,7 @@ export const COMMANDS: readonly Command[] = [
     valueFlags: ["--glob", "-g", "--context", "-C", "-A", "-B", "--limit", "-e", "--regexp"],
     note: "one pattern, positional or -e/--regexp; -F/--fixed searches literal text" },
   { name: "find", args: "<glob> [paths...]", flags: ["--limit"], valueFlags: ["--limit"] },
-  { name: "read", args: "[file]", flags: ["--lines", "--symbol", "--limit"],
+  { name: "read", args: "[files...]", flags: ["--lines", "--symbol", "--limit"],
     valueFlags: ["--lines", "--symbol", "--limit"],
     note: "--symbol accepts grep declaration labels with a file; without a file, searches bare names" },
   { name: "patch", args: "[--check]", flags: ["--check", "-n", "--dry-run"],

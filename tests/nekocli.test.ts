@@ -209,9 +209,14 @@ test("every command answers --help and -h", async () => {
   }
 });
 
-test("grep names the allowed context range", async () => {
-  await expect(runNekocli(["grep", "needle", "--context", "22"]))
-    .rejects.toThrow("grep: --context accepts 0-20 lines");
+test("grep limits its context and says so", async () => {
+  const root = await workspace({ "a.txt": `${"line\n".repeat(30)}needle\n` });
+  try {
+    const { text } = await run(root, ["grep", "needle", "--context", "22"]);
+    expect(text).toContain("11- line");
+    expect(text).not.toContain("10- line");
+    expect(text).toContain("--context stops at 20 lines");
+  } finally { await rm(root, { recursive: true, force: true }); }
 });
 
 test("grep accepts -g and --glob as ordered repeated rules", async () => {
@@ -283,7 +288,7 @@ test("read continuations use executable CLI ranges and retain the first source l
     expect(first.text).toContain(`Source lines 1-${last![1]}.`);
 
     const limited = await run(root, ["read", "it's.ts", "--limit", "5"]);
-    expect(limited.text).toContain("nek read 'it'\\''s.ts' --lines 6-205");
+    expect(limited.text).toContain("nek read 'it'\\''s.ts' --lines 6-");
     expect(limited.text).not.toContain("Use offset=");
 
     const selected = await run(root, ["read", "big.ts", "--lines", "1-350"]);

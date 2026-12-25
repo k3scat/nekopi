@@ -3,7 +3,7 @@ import { open } from "node:fs/promises";
 import { isAbsolute, relative, resolve } from "node:path";
 import { inside, resolveInside } from "../workspace-path.ts";
 import { MAX_PARSE_BYTES } from "../syntax/parser.ts";
-import { cliRangeLimits, CLI_READ_MAX_BYTES, CLI_READ_MAX_LINES, linesIn, rewriteContinuations } from "./cli-budget.ts";
+import { cliRangeLimits, cliMaxBytes, CLI_READ_MAX_LINES, linesIn, rewriteContinuations } from "./cli-budget.ts";
 import { formatRanges, sourceRanges, type SourceRange } from "./range-output.ts";
 import { symbolRanges } from "./symbol-range.ts";
 
@@ -34,7 +34,7 @@ async function snapshot(cwd: string, path: string, maxBytes = MAX_PARSE_BYTES) {
 
 /** Small complete reads need no native schema, renderer, image pipeline or syntax map. */
 export async function readSmallText(cwd: string, path: string) {
-  const captured = await snapshot(cwd, path, CLI_READ_MAX_BYTES);
+  const captured = await snapshot(cwd, path, cliMaxBytes());
   if (!captured) return;
   const source = captured.buffer.toString("utf8");
   const lines = source ? source.split("\n") : [];
@@ -42,7 +42,7 @@ export async function readSmallText(cwd: string, path: string) {
   if (lines.length > 200) return;
   const body = lines.map((line, index) => `${index + 1}: ${line}`).join("\n") + (source.endsWith("\n") ? "\n" : "");
   const text = `File ${JSON.stringify(captured.path)}\n${lines.length ? `Source lines 1-${lines.length}.` : "No source lines returned."}\n${body}`;
-  if (Buffer.byteLength(text) > CLI_READ_MAX_BYTES) return;
+  if (Buffer.byteLength(text) > cliMaxBytes()) return;
   return { content: [{ type: "text" as const, text }] };
 }
 
@@ -64,6 +64,6 @@ export async function cliText(result: { content: readonly { type: string; text?:
   const details = result.details as { numberedRead?: { totalSourceLines: number }; rangeRead?: { totalSourceLines: number } } | undefined;
   const total = details?.numberedRead?.totalSourceLines ?? details?.rangeRead?.totalSourceLines;
   const text = prefix + rewriteContinuations(result.content.flatMap(block => block.type === "text" && block.text ? [block.text] : []).join("\n"), path, total);
-  if (Buffer.byteLength(text) <= CLI_READ_MAX_BYTES && linesIn(text) <= CLI_READ_MAX_LINES) return text;
+  if (Buffer.byteLength(text) <= cliMaxBytes() && linesIn(text) <= CLI_READ_MAX_LINES) return text;
   return (await import("./cli-output.ts")).cliReadText(result, path, prefix);
 }

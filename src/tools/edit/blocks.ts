@@ -49,8 +49,11 @@ Promise<{ text: string; failed?: boolean }> {
   const before = bytes.toString("utf8");
   // Blocks are placed one at a time: text found in several places is refused, not chosen by order.
   const attempts = blocks.map(block => placeHunks(before, [block]));
-  const problems = attempts.flatMap(({ unplaced }, index) =>
-    describe(display, unplaced.map(one => ({ ...one, index })), "block"));
+  const problems = attempts.flatMap(({ unplaced }, index) => {
+    const partial = unplaced[0]?.reason === "missing" && before.includes(blocks[index]!.oldText);
+    return describe(display, unplaced.map(one => ({ ...one, index })), "block").map(text => text
+      + (partial ? ` It is part of a longer line: give the whole line, or use JSON: [{"oldText": "...", "newText": "..."}].` : ""));
+  });
   const placed = attempts.flatMap(one => one.placed ?? []).sort((left, right) => left.start - right.start);
   for (let index = 1; index < placed.length; index++) {
     if (placed[index]!.start < placed[index - 1]!.end) problems.push(`${display}: two blocks change line ${placed[index]!.line}`);
