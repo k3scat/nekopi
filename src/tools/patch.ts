@@ -8,7 +8,9 @@ import { describe as describeUnplaced, describeGuesses, placeHunks, splice, type
 import { syntaxWarning } from "./syntax/regression.ts";
 import { inside, resolveInside, workspaceRelative } from "./workspace-path.ts";
 
-interface PatchResult { text: string; failed?: boolean }
+interface PatchResult { text: string; failed?: boolean;
+  /** Git found no place for the diff as written. */
+  rejected?: boolean }
 
 /** Git needs line counts in every `@@`. */
 const uncounted = (diff: string) => /^@@(?! -\d|@)/mu.test(diff);
@@ -64,10 +66,15 @@ export async function applyPatch(cwd: string, input: string, check = false): Pro
   const cleaned = envelope ? input : localHeaders(cwd, input.replace(/^\*\*\* End Patch[ \t\r]*\n?/gmu, ""));
   const diff = cleaned.endsWith("\n") ? cleaned : `${cleaned}\n`;
   if (!envelope && (uncounted(diff) || await strays(cwd, diff))) envelope = envelopeFiles(asEnvelope(diff) ?? "");
-  if (envelope) {
-    return applyEnvelope(cwd, envelope.map(file => ({ ...file, path: workspaceRelative(cwd, file.path) })), check);
-  }
-  return gitApply(cwd, diff, check);
+  const place = (files: EnvelopeFile[]) =>
+    applyEnvelope(cwd, files.map(file => ({ ...file, path: workspaceRelative(cwd, file.path) })), check);
+  if (envelope) return place(envelope);
+  const { rejected, ...result } = await gitApply(cwd, diff, check);
+  if (!rejected) return result;
+  // Counts Git cannot use may still leave hunks whose text has one place, or a clearer reason why not.
+  let files: EnvelopeFile[] | undefined;
+  try { files = envelopeFiles(asEnvelope(diff) ?? ""); } catch { /* Git's report stands. */ }
+  return files ? place(files) : result;
 }
 
 async function gitApply(cwd: string, diff: string, check: boolean, env = process.env): Promise<PatchResult> {
@@ -111,7 +118,7 @@ async function gitApply(cwd: string, diff: string, check: boolean, env = process
     if (recounted.ok && check) return { text: `Would apply:\n${changed(recounted.text)}\n(after recounting the hunk headers)` };
     if (recounted.ok) return { text: `${changed(recounted.text)}\n(applied after recounting the hunk headers)` };
     // The initial error retains the failed context; retries often report only index/count issues.
-    return { text: first.text, failed: true };
+    return { text: first.text, failed: true, rejected: true };
   } finally {
     await rm(directory, { recursive: true, force: true });
   }

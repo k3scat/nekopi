@@ -302,3 +302,18 @@ test("an exact diff that ends at the end of a file still applies beside a delete
     expect(git(cwd, "diff", "--cached", "-M")).toBe(diff);
   } finally { await rm(cwd, { recursive: true, force: true }); }
 });
+
+test("wrong line counts in one file do not stop a patch to several, and a stale hunk is named", async () => {
+  const cwd = await mkdtemp(join(tmpdir(), "nekocli-miscounted-"));
+  const diff = (last: string) => ["a", "b"].map(name =>
+    `--- a/${name}.txt\n+++ b/${name}.txt\n@@ -1,9 +1,9 @@\n one\n-${name === "b" ? last : "two"}\n+TWO\n three\n`).join("");
+  try {
+    for (const name of ["a", "b"]) await writeFile(join(cwd, `${name}.txt`), "one\ntwo\nthree\n");
+    const stale = await patch(cwd, diff("missing"));
+    expect(stale.failed).toBe(true);
+    expect(stale.text).toContain('b.txt hunk 1: its text is not in the file as whole lines. The file has no "missing".');
+    expect(await readFile(join(cwd, "a.txt"), "utf8")).toBe("one\ntwo\nthree\n");
+    expect((await patch(cwd, diff("two"))).failed).toBeUndefined();
+    for (const name of ["a", "b"]) expect(await readFile(join(cwd, `${name}.txt`), "utf8")).toBe("one\nTWO\nthree\n");
+  } finally { await rm(cwd, { recursive: true, force: true }); }
+});

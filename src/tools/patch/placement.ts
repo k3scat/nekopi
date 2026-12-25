@@ -32,6 +32,8 @@ export interface Unplaced {
   /** Total occurrences found, which can exceed the lines shown. */
   count: number;
   lines: number[];
+  /** For absent text, its first line that is nowhere in the file. */
+  absent?: string;
   /** For absent text, the longest run of its lines that is in the file, and the file's line beside it. */
   near?: { line: number; from: number; matched: number; of: number; differs?: { line: number; text: string } };
 }
@@ -117,8 +119,8 @@ function nearMiss(lines: readonly Line[], old: readonly string[]): Unplaced["nea
 function unplaceable(lines: readonly Line[], hunk: Sought, index: number, reason: Unplaced["reason"]): Unplaced {
   if (!hunk.old.length) return { index, reason: "empty", count: 0, lines: [] };
   if (!hunk.places.length) {
-    const near = nearMiss(lines, hunk.old);
-    return { index, reason: "missing", count: 0, lines: [], ...(near ? { near } : {}) };
+    const near = nearMiss(lines, hunk.old), absent = hunk.old.find(text => !lines.some(line => line.text.includes(text)));
+    return { index, reason: "missing", count: 0, lines: [], ...(near ? { near } : {}), ...(absent ? { absent } : {}) };
   }
   return { index, reason, count: hunk.places.length, lines: hunk.places.slice(0, MAX_SHOWN).map(at => at + 1) };
 }
@@ -256,7 +258,8 @@ export function describe(path: string, unplaced: readonly Unplaced[], unit: "hun
         return `${where}: it has no context to match. Give it a line of surrounding context`
           + (pins ? "; a line number alone is not enough." : ", or use write for a new file.");
       case "missing":
-        return `${where}: its text is not in the file as whole lines.${one.near ? describeNear(one.near) : ""}`;
+        return `${where}: its text is not in the file as whole lines.${one.near ? describeNear(one.near)
+          : one.absent ? ` The file has no ${JSON.stringify(one.absent.slice(0, 160))}.` : ""}`;
       case "indented":
         return `${where}: it matches line ${one.lines[0]} without that line's indentation, which leaves the new`
           + " lines' indentation unclear. Copy the lines as the file has them.";

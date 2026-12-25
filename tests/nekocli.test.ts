@@ -332,7 +332,7 @@ test("patch applies several files at once and names the text it could not find",
     const stale = ["--- a/a.txt", "+++ b/a.txt", "@@ -1,3 +1,3 @@", " one", "-WRONG", "+x", " three", ""].join("\n");
     const conflict = await run(root, ["patch"], stale);
     expect(conflict.failed).toBe(true);
-    expect(conflict.text).toContain("while searching for");
+    expect(conflict.text).toContain("a.txt hunk 1: its text is not in the file");
     expect(conflict.text).toContain("WRONG");
     expect(await Bun.file(join(root, "a.txt")).text()).toBe("one\nTWO\nthree\n");
     await expect(run(root, ["patch"], "  ")).rejects.toThrow("unified diff");
