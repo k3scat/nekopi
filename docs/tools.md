@@ -41,12 +41,6 @@ Unlike `rg`, a search with no match exits zero, so `nek grep ... && nek read ...
 both. So does a regex repaired by taking its brackets literally, which the output says.
 A missing path or a pattern that cannot be repaired exits nonzero.
 
-`--bodies` shows each function, method or other declaration that contains a match once,
-in full, instead of its matching lines. A declaration over 100 lines, and a match outside
-any, still show as matching lines. Output stops at 16 KiB; declarations that do not fit are
-listed with the arguments to read them. It suits a narrow pattern; a broad one mostly
-returns that list.
-
 Limits: 64 paths, 16 glob rules, up to 20 context lines, 100 results by default
 (`--limit N` changes this, up to 1000). Output is capped at 48 KiB, or 28 KB under Claude Code; the ripgrep stream at
 8 MiB. Long lines are clipped around matches. Declaration labels are attempted

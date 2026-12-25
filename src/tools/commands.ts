@@ -14,10 +14,10 @@ export interface Command {
 
 export const COMMANDS: readonly Command[] = [
   { name: "grep", args: "[pattern] [paths...]",
-    flags: ["--glob", "-g", "--context", "-C", "-A", "-B", "--limit", "--files", "-l", "--bodies", "-i", "--ignore-case",
+    flags: ["--glob", "-g", "--context", "-C", "-A", "-B", "--limit", "--files", "-l", "-i", "--ignore-case",
       "-F", "--fixed", "-w", "-e", "--regexp", "-n"],
     valueFlags: ["--glob", "-g", "--context", "-C", "-A", "-B", "--limit", "-e", "--regexp"],
-    note: "one pattern, positional or -e/--regexp; -F/--fixed searches literal text; --bodies shows whole matching functions" },
+    note: "one pattern, positional or -e/--regexp; -F/--fixed searches literal text" },
   { name: "find", args: "<glob> [paths...]", flags: ["--limit"], valueFlags: ["--limit"] },
   { name: "read", args: "[files...]", flags: ["--lines", "--symbol", "--limit", "-n"],
     valueFlags: ["--lines", "--symbol", "--limit"],
@@ -32,7 +32,7 @@ export const COMMAND_NAMES: readonly string[] = COMMANDS.map(command => command.
 
 /** Flags shown beside a command in `--help`, which omits the aliases. */
 const SHOWN: Record<string, string> = {
-  grep: "[-e PATTERN|--regexp PATTERN] [--glob G|-g G] [--context N] [--limit N] [--files|--bodies] [-i] [-F] [-w]",
+  grep: "[-e PATTERN|--regexp PATTERN] [--glob G|-g G] [--context N] [--limit N] [--files] [-i] [-F] [-w]",
   find: "[--limit N]",
   read: "[-n] [--lines A-B[,C-D]] [--symbol NAME] [--limit N]",
 };

@@ -240,7 +240,7 @@ async function collect(cwd: string, input: SearchInput, executable: string, maxS
 }
 
 /** One closing line, only when the result is incomplete. A complete result says nothing. */
-export function notices(details: SearchDetails, observed: number, shownLines: number): string[] {
+function notices(details: SearchDetails, observed: number, shownLines: number): string[] {
   const lines: string[] = [];
   const omitted = details.omittedMatchingLines;
   if (details.resultOverflow || details.outputTruncated || omitted > 0) {

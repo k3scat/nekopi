@@ -6,7 +6,6 @@ import { COMMANDS, COMMAND_NAMES, usage, type Command } from "./tools/commands.t
 import { applyPatch } from "./tools/patch.ts";
 import { applyBlocks, BLOCK_FORMAT, hasBlocks } from "./tools/edit/blocks.ts";
 import { findFiles } from "./tools/find/core.ts";
-import { describeBodies } from "./tools/search/bodies.ts";
 import { search, SEARCH_PATH_LIMIT } from "./tools/search/core.ts";
 import { declarationsOf, describeDeclarations } from "./tools/read/declarations.ts";
 import { alreadyPrinted, cliMaxBytes, cliRangeLimits, linesIn, shellQuote } from "./tools/read/cli-budget.ts";
@@ -236,8 +235,7 @@ async function dispatch(argv: string[], cwd: string,
     const asked = around.length ? Math.max(count("context") ?? 0, ...around) : count("context");
     const context = asked === undefined ? undefined : Math.min(asked, 20);
     const files = present("files", "l"), ignoreCase = present("i", "ignore-case");
-    const fixed = present("F", "fixed"), word = present("w"), bodies = present("bodies");
-    if (bodies && files) throw new Error("--bodies and --files show results differently; use one of them");
+    const fixed = present("F", "fixed"), word = present("w");
     const patterns = values("regexp", "-e");
     if (patterns.length > 1) throw new Error("grep takes one pattern; combine alternatives as 'a|b'");
     const [pattern, ...paths] = patterns.length ? [patterns[0]!, ...rest] : rest;
@@ -268,9 +266,7 @@ async function dispatch(argv: string[], cwd: string,
         note = `Invalid regex, so brackets were taken literally: ${repaired.slice(0, 200)}\n`;
       }
     }
-    const { details } = result;
-    const found = bodies && "rows" in details && details.rows.length ? await describeBodies(cwd, details, cliMaxBytes()) : textOf(result);
-    let text = note + found.replace(
+    let text = note + textOf(result).replace(
       /(^Incomplete: [^\n]*), or use outputMode: files\.$/mu,
       "$1, or use --files.");
     if (invalid && !note) text += "\nUse -F or --fixed for literal text; otherwise escape regex punctuation.";
