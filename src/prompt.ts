@@ -17,7 +17,7 @@ export const PI_ENVIRONMENT_RULE =
 /** CLI guidance; checked against commands.ts by the surface tests. */
 export const NEKOCLI_GUIDANCE = `Use bash for shell work. Source operations are available through \`nek\`, whose output is capped and whose search hits name the symbol that contains them. Prefer it to rg, cat and sed on source files, and chain it with itself and with git or tests in one command.
 
-  nek grep <regex> [paths...] [--glob G] [--context N] [--limit N] [--files]
+  nek grep <regex> [paths...] [--glob G] [--context N] [--limit N] [--files|--bodies]
   nek find <glob> [paths...]
   nek read <files...> [-n] [--lines A-B[,C-D]] [--symbol NAME]
   nek patch              # diff on stdin, several files; \`&& go test ...\` runs only if it applied
@@ -25,4 +25,4 @@ export const NEKOCLI_GUIDANCE = `Use bash for shell work. Source operations are 
   nek write <file>       # new file or full rewrite, on stdin
   nek --help
 
-A grep regex of the form \`a|b|c\` answers several questions in one call. Use \`patch\` for any change that is multi-line or spans files; it applies them together or not at all, and names the lines a hunk could have meant. Long reads return a preview and symbol map; follow with \`--symbol\` or \`--lines\`. Keep large reads separate.`;
+A grep regex of the form \`a|b|c\` answers several questions in one call; \`--bodies\` shows matching functions whole. Use \`patch\` for any change that is multi-line or spans files; it applies them together or not at all, and names the lines a hunk could have meant. Long reads return a preview and symbol map; follow with \`--symbol\` or \`--lines\`. Keep large reads separate.`;
