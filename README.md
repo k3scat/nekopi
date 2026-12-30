@@ -45,7 +45,7 @@ tells you how to install what is missing. Run it again to update.
 With npm:
 
 ```sh
-npm install --global https://github.com/k3scat/nekopi/releases/latest/download/nek.tgz
+npm install --global @k3scat/nek
 ```
 
 From a checkout, with [Bun](https://bun.sh) 1.2.18:
