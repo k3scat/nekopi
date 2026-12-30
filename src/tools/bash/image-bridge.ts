@@ -2,7 +2,7 @@ import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import { chmodSync, constants, mkdtempSync, rmSync } from "node:fs";
 import { open, readdir, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { basename, join } from "node:path";
+import { basename, join, resolve } from "node:path";
 import type { ExtensionContext, ToolResultEvent, ToolResultEventResult } from "@earendil-works/pi-coding-agent";
 
 const KEY_ENV = "NEKOPI_IMAGE_BRIDGE_KEY";
@@ -62,7 +62,7 @@ async function spoolHasRoom(directory: string): Promise<boolean> {
 }
 
 /** Snapshot the exact native image blocks before a later Bash command can alter the file. */
-export async function imageReadMarker(result: { content: Array<{ type: string }> }):
+async function imageReadMarker(result: { content: Array<{ type: string }> }):
 Promise<{ marker?: string; note?: string }> {
   const images = result.content.filter(block => block.type === "image");
   if (!images.length) return {};
@@ -89,11 +89,17 @@ Promise<{ marker?: string; note?: string }> {
 }
 
 /** Print an image so that the agent sees it: a signed marker under NekoPi, a bare data URI under Claude Code. */
-export async function imageText(path: string, text: string, image: ImageBlock): Promise<string> {
-  const bridge = await imageReadMarker({ content: [image] });
-  if (bridge.marker || bridge.note) return [text, bridge.note, bridge.marker].filter(Boolean).join("\n");
+export async function imageText(cwd: string, path: string, mimeType: string, bytes: Buffer): Promise<string> {
+  if (process.env[KEY_ENV]) {
+    // Pi scales a picture down to what models accept. Only NekoPi, which has Pi, sets this key.
+    const { createReadToolDefinition } = await import("@earendil-works/pi-coding-agent");
+    const { content } = await createReadToolDefinition(cwd).execute("nek", { path: resolve(cwd, path) }, undefined, undefined, { cwd } as never);
+    const text = content.flatMap(block => block.type === "text" ? [block.text] : []).join("\n").replaceAll(resolve(cwd, path), path);
+    const bridge = await imageReadMarker({ content });
+    if (bridge.marker || bridge.note) return [text, bridge.note, bridge.marker].filter(Boolean).join("\n");
+  }
   // Claude Code shows the picture only when a command prints nothing else.
-  if (process.env.CLAUDECODE) return `data:${image.mimeType};base64,${image.data}`;
+  if (process.env.CLAUDECODE) return `data:${mimeType};base64,${bytes.toString("base64")}`;
   throw new Error(`${path} is an image, which only NekoPi and Claude Code can show from a shell command`);
 }
 

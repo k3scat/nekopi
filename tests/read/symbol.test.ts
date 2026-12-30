@@ -1,6 +1,6 @@
 import { afterEach, expect, test } from "bun:test";
-import { createReadBufferTool, readSelection } from "../../src/tools/read.ts";
-import { createSearchTool } from "../../src/tools/search.ts";
+import { runNekocli } from "../../src/nekocli.ts";
+import { search as searchCore } from "../../src/tools/search/core.ts";
 import { indexSymbols, labelFor } from "../../src/tools/syntax/labels.ts";
 import { workspaces } from "../helpers/workspace.ts";
 
@@ -8,14 +8,12 @@ const workspace = workspaces("symbol");
 afterEach(workspace.cleanup);
 const fixture = workspace.make;
 
-async function read(root: string, input: Record<string, unknown>) {
-  const result = await readSelection(root)(input as never, undefined, { cwd: root });
-  return result.content.flatMap(block => block.type === "text" ? [block.text] : []).join("\n");
+async function read(root: string, { path, symbol }: { path: string; symbol: string }) {
+  return (await runNekocli(["read", path, "--symbol", symbol, "-n"], root)).text;
 }
 
 async function search(root: string, input: Record<string, unknown>) {
-  const result = await createSearchTool(root).execute("search", input, undefined, undefined, { cwd: root });
-  return result.content.map(block => block.text).join("\n");
+  return (await searchCore(root, input)).content.map(block => block.text).join("\n");
 }
 
 const SOURCE = [
@@ -209,27 +207,7 @@ test("a missing symbol lists the names the file declares, shallowest first", asy
 test("symbol rejects a file with no grammar and a path outside the workspace", async () => {
   const root = await fixture({ "notes.md": "# title\n", "src/a.ts": SOURCE });
   await expect(read(root, { path: "notes.md", symbol: "title" })).rejects.toThrow("No grammar for .md");
-  await expect(read(root, { path: "../outside.ts", symbol: "x" })).rejects.toThrow("inside the workspace");
-});
-
-test("symbol does not combine with ranges", async () => {
-  const root = await fixture({ "src/a.ts": SOURCE });
-  await expect(read(root, { path: "src/a.ts", symbol: "Store", ranges: [{ start: 1, end: 2 }] }))
-    .rejects.toThrow("use one of them");
-  // The offset, limit and lineNumbers conflicts went with the tool parameters:
-  // a selection takes a path and a region, and nothing else.
-});
-
-test("ordinary reads keep native output, and the tool offers no symbol option", async () => {
-  const root = await fixture({ "src/a.ts": SOURCE });
-  const tool = createReadBufferTool(root);
-  const result = await tool.execute("read", { path: "src/a.ts" } as never, undefined, undefined,
-    { cwd: root } as never);
-  const plain = result.content.flatMap(b => b.type === "text" ? [b.text] : []).join("\n");
-  expect(plain).toContain("export const VERSION = 1;");
-  expect(plain).not.toContain("1: export const VERSION");
-  const schema = tool.parameters as { properties?: object };
-  expect(schema.properties).not.toHaveProperty("symbol");
+  await expect(read(root, { path: import.meta.path, symbol: "read" })).rejects.toThrow("inside the workspace");
 });
 
 test("search heads a run of hits with its file and symbol instead of repeating them", async () => {
@@ -290,4 +268,20 @@ test("a function held by a local is a symbol, and other locals are not", async (
   const root = await fixture({ "a.ts": nested(2) });
   expect(await read(root, { path: "a.ts", symbol: "step1" })).toContain("[Requested source lines 32-60]");
   await expect(read(root, { path: "a.ts", symbol: "local1" })).rejects.toThrow('No symbol "local1"');
+});
+
+test("line-focused symbol labels equal full outlines, including nested owners and boundary lines", async () => {
+  const files = {
+    "source.ts": "export class Store {\n  load() {\n    function inner() { return 1; }\n    return inner();\n  }\n}\nexport const other = 2;\n",
+    "source.py": "class Store:\n    def load(self):\n        def inner():\n            return 1\n        return inner()\n\nother = 2\n",
+    "source.cpp": "class Store {\npublic:\n  int load() {\n    return 1;\n  }\n};\nint other() { return 2; }\n",
+  };
+  const root = await fixture(files);
+  const full = await indexSymbols(root, Object.keys(files));
+  for (const [path, text] of Object.entries(files)) {
+    for (let line = 1; line <= text.split("\n").length; line++) {
+      const focused = await indexSymbols(root, [path], new Map([[path, [line]]]));
+      expect(labelFor(focused, path, line) ?? null).toBe(labelFor(full, path, line) ?? null);
+    }
+  }
 });

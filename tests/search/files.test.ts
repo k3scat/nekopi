@@ -2,15 +2,15 @@ import { afterEach, beforeEach, expect, test } from "bun:test";
 import { chmod, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { validateToolArguments, type JsonObject } from "@earendil-works/pi-ai";
-import { createFindTool } from "../../src/tools/find.ts";
-import { createSearchTool, type SearchOptions } from "../../src/tools/search.ts";
+import { findFiles } from "../../src/tools/find/core.ts";
+import type { SearchOptions } from "../../src/tools/search/core.ts";
+import { searcher } from "../helpers/search.ts";
 
 let cwd: string;
 beforeEach(async () => { cwd = await mkdtemp(join(tmpdir(), "nekopi-file-search-")); });
 afterEach(async () => { await rm(cwd, { recursive: true, force: true }); });
 const search = async (args: Record<string, unknown>, options?: SearchOptions) => {
-  const result = await createSearchTool(cwd, options).execute("files", { ...args, outputMode: "files" });
+  const result = await searcher(cwd, options)({ ...args, outputMode: "files" });
   if (!("files" in result.details)) throw new Error("Expected file search result.");
   return { ...result, details: result.details };
 };
@@ -25,9 +25,9 @@ async function executable(body: string) {
 
 test("explicit content mode returns the same evidence as the default", async () => {
   await writeFile(join(cwd, "source.txt"), "before\n" + "前🙂".repeat(400) + "NEEDLE\nafter\n");
-  const tool = createSearchTool(cwd), args = { pattern: "NEEDLE", context: 1 };
-  const normal = await tool.execute("default", args);
-  const explicit = await tool.execute("content", { ...args, outputMode: "content" });
+  const run = searcher(cwd), args = { pattern: "NEEDLE", context: 1 };
+  const normal = await run(args);
+  const explicit = await run({ ...args, outputMode: "content" });
   expect(explicit).toEqual(normal);
   expect(explicit.details).toHaveProperty("rows");
   expect(explicit.details).not.toHaveProperty("files");
@@ -85,7 +85,7 @@ test("files mode shares content scope, glob, case, literal and ignore semantics"
   expect([...(await search(args)).details.files].sort()).toEqual([".hidden.txt", "exclude.ts", "literal.txt"]);
   const scoped = { ...args, glob: "*.txt" };
   const files = await search(scoped);
-  const content = await createSearchTool(cwd).execute("content", scoped);
+  const content = await searcher(cwd)(scoped);
   if (!("rows" in content.details)) throw new Error("Expected content mode.");
   // Explicit positive globs override gitignore in ripgrep, for both modes.
   expect([...files.details.files].sort()).toEqual([".hidden.txt", "ignored.txt", "literal.txt"]);
@@ -97,7 +97,7 @@ test("files mode shares content scope, glob, case, literal and ignore semantics"
   }
   const session = join(cwd, "session");
   await mkdir(session); await writeFile(join(session, "only.txt"), "session\n");
-  const result = await createSearchTool(cwd).execute("session", { pattern: "session", path: "only.txt", outputMode: "files" }, undefined, undefined, { cwd: session });
+  const result = await searcher(session)({ pattern: "session", path: "only.txt", outputMode: "files" });
   expect(result.details).toMatchObject({ files: ["only.txt"], scanComplete: true });
 });
 
@@ -107,14 +107,14 @@ test("content and files searches honor gitignore without Git metadata", async ()
   await writeFile(join(cwd, ".gitignore"), "dist/\n");
   await writeFile(join(cwd, "src", "app.ts"), "export const needle = 1;\n");
   await writeFile(join(cwd, "dist", "app.js"), "export const needle = 1;\n");
-  const tool = createSearchTool(cwd);
+  const run = searcher(cwd);
   for (const outputMode of ["content", "files"] as const) {
-    const result = await tool.execute("search", { pattern: "needle", outputMode });
+    const result = await run({ pattern: "needle", outputMode });
     expect(result.isError).not.toBe(true);
     const output = result.content[0]!.text;
     expect(output).toContain("src/app.ts");
     expect(output).not.toContain("dist/app.js");
-    const explicit = await tool.execute("explicit", { pattern: "needle", outputMode, path: "dist/app.js" });
+    const explicit = await run({ pattern: "needle", outputMode, path: "dist/app.js" });
     expect(explicit.content[0]!.text).toContain("dist/app.js");
   }
 });
@@ -125,10 +125,9 @@ test("ordered glob rules share precise inclusion and exclusion across content an
     await mkdir(join(cwd, path, ".."), { recursive: true });
     await writeFile(join(cwd, path), `TARGET ${path}\n`);
   }
-  const tool = createSearchTool(cwd);
+  const run = searcher(cwd);
   const args = { pattern: "TARGET", glob: ["*.{ts,tsx}", "!**/*.generated.ts", "!**/vendor/**"] };
-  expect(validateToolArguments(tool, { type: "toolCall", id: "ordered-globs", name: "grep", arguments: args })).toEqual(args);
-  const content = await tool.execute("content", args);
+  const content = await run(args);
   if (!("rows" in content.details)) throw new Error("Expected content mode.");
   const wanted = ["src/app.ts", "src/view.tsx", "tests/app.test.ts"];
   expect(content.details.rows.map(row => row.path).sort()).toEqual(wanted);
@@ -152,9 +151,9 @@ test("multiple literal roots retain exact scope, ignores, context and shared bou
   await mkdir(join(cwd, "src")); await mkdir(join(cwd, "tests"));
   await writeFile(join(cwd, "src", ".ignore"), "ignored.txt\n");
   for (const name of sources) await writeFile(join(cwd, name), `before ${name}\nTARGET ${name}\nafter ${name}\n`);
-  const tool = createSearchTool(cwd);
+  const run = searcher(cwd);
   const args = { pattern: "TARGET", path: ["src", join(cwd, "tests")], context: 1 };
-  const content = await tool.execute("roots", args);
+  const content = await run(args);
   if (!("rows" in content.details)) throw new Error("Expected content mode.");
   expect(content.details).toMatchObject({ scanComplete: true, observedMatchingLines: 2, omittedSpans: 0 });
   expect(content.details.rows.map(row => `${row.path}:${row.line}`).sort())
@@ -165,7 +164,7 @@ test("multiple literal roots retain exact scope, ignores, context and shared bou
   }
   expect([...(await search(args)).details.files].sort()).toEqual(["src/app.txt", "tests/app.txt"]);
   for (const mode of ["content", "files"] as const) {
-    const limited = await tool.execute("limit", { ...args, outputMode: mode, limit: 1 });
+    const limited = await run({ ...args, outputMode: mode, limit: 1 });
     // Content mode now counts past the row limit, so its scan completes;
     // files mode still stops at the first matching paths it needs.
     expect(limited.details).toMatchObject({ scanComplete: mode === "content", resultOverflow: true });
@@ -175,21 +174,21 @@ test("multiple literal roots retain exact scope, ignores, context and shared bou
   expect([...(await search({ pattern: "TARGET", path: ["src/ignored.txt", "@literal.txt", "~literal.txt", "-literal.txt"], glob: ["!*.txt"] })).details.files].sort())
     .toEqual(["-literal.txt", "./@literal.txt", "src/ignored.txt", "~literal.txt"]);
   for (const mode of ["content", "files"] as const) {
-    expect(await tool.execute("list", { pattern: "TARGET", path: ["src/app.txt"], outputMode: mode }))
-      .toEqual(await tool.execute("scalar", { pattern: "TARGET", path: "src/app.txt", outputMode: mode }));
+    expect(await run({ pattern: "TARGET", path: ["src/app.txt"], outputMode: mode }))
+      .toEqual(await run({ pattern: "TARGET", path: "src/app.txt", outputMode: mode }));
   }
 });
 
 test("multiple roots disclose overlap and retain valid evidence when one root fails", async () => {
   await mkdir(join(cwd, "src"));
   await writeFile(join(cwd, "src", "app.txt"), "TARGET\n");
-  const tool = createSearchTool(cwd);
+  const run = searcher(cwd);
   for (const outputMode of ["content", "files"] as const) {
-    const overlap = await tool.execute("overlap", { pattern: "TARGET", path: ["src", "src/app.txt"], outputMode });
+    const overlap = await run({ pattern: "TARGET", path: ["src", "src/app.txt"], outputMode });
     expect(overlap.details.scanComplete).toBe(true);
     if ("rows" in overlap.details) expect(overlap.details.rows.map(row => [row.path, row.line])).toEqual([["src/app.txt", 1], ["src/app.txt", 1]]);
     else expect(overlap.details.files).toEqual(["src/app.txt"]);
-    const failed = await tool.execute("partial", { pattern: "TARGET", path: ["src", "absent"], outputMode });
+    const failed = await run({ pattern: "TARGET", path: ["src", "absent"], outputMode });
     expect(failed.isError).toBe(true);
     expect(failed.details.scanComplete).toBe(false);
     expect(failed.details.errors.length).toBeGreaterThan(0);
@@ -202,12 +201,9 @@ test("multiple roots disclose overlap and retain valid evidence when one root fa
 test("malformed path lists fail before starting ripgrep", async () => {
   const marker = join(cwd, "spawned-paths");
   const file = await executable(`import { writeFileSync } from "node:fs"; writeFileSync(${JSON.stringify(marker)}, "spawned");`);
-  const tool = createSearchTool(cwd, { executable: file });
+  const run = searcher(cwd, { executable: file });
   for (const path of [[], [""], ["src", 1], Array(65).fill("src"), Array(1), 1, null, {}]) {
-    await expect(tool.execute("invalid-paths", { pattern: "TARGET", path })).rejects.toThrow("Invalid search parameters");
-  }
-  for (const path of [[], [""], Array(65).fill("src"), {}]) {
-    expect(() => validateToolArguments(tool, { type: "toolCall", id: "invalid-paths", name: "grep", arguments: { pattern: "TARGET", path } })).toThrow();
+    await expect(run({ pattern: "TARGET", path })).rejects.toThrow("Invalid search parameters");
   }
   expect(await Bun.file(marker).exists()).toBe(false);
 });
@@ -215,14 +211,10 @@ test("malformed path lists fail before starting ripgrep", async () => {
 test("malformed glob lists fail before starting ripgrep", async () => {
   const marker = join(cwd, "spawned-globs");
   const file = await executable(`import { writeFileSync } from "node:fs"; writeFileSync(${JSON.stringify(marker)}, "spawned");`);
-  const tool = createSearchTool(cwd, { executable: file });
+  const run = searcher(cwd, { executable: file });
   for (const glob of [[], [""], ["*.ts", 1], Array(17).fill("*.ts"), Array(1), 1, null, {}]) {
     const args = { pattern: "TARGET", glob };
-    await expect(tool.execute("invalid-globs", args)).rejects.toThrow("Invalid search parameters");
-  }
-  // Pi can coerce numbers to strings. Check structural schema errors separately from raw calls.
-  for (const glob of [[], [""], Array(17).fill("*.ts"), {}]) {
-    expect(() => validateToolArguments(tool, { type: "toolCall", id: "invalid-globs", name: "grep", arguments: { pattern: "TARGET", glob } })).toThrow();
+    await expect(run(args)).rejects.toThrow("Invalid search parameters");
   }
   expect(await Bun.file(marker).exists()).toBe(false);
 });
@@ -245,12 +237,11 @@ test("binary resolution preserves the requested scope when the caller reuses its
 test("files context is explicitly inapplicable and unknown modes or invalid ranges are rejected before spawning", async () => {
   const marker = join(cwd, "spawned");
   const file = await executable(`import { writeFileSync } from "node:fs"; writeFileSync(${JSON.stringify(marker)}, JSON.stringify(process.argv.slice(2))); process.stdout.write("found.txt\\0");`);
-  const tool = createSearchTool(cwd, { executable: file });
-  const invalidParameters: JsonObject[] = [{ outputMode: "unknown" }, { outputMode: 1 }, { outputMode: "files", limit: 0 }, { outputMode: "files", context: 21 }];
+  const run = searcher(cwd, { executable: file });
+  const invalidParameters: Record<string, unknown>[] = [{ outputMode: "unknown" }, { outputMode: 1 }, { outputMode: "files", limit: 0 }, { outputMode: "files", context: 21 }];
   for (const params of invalidParameters) {
     const arguments_ = { pattern: "hit", ...params };
-    expect(() => validateToolArguments(tool, { type: "toolCall", id: "invalid", name: "grep", arguments: arguments_ })).toThrow();
-    await expect(tool.execute("invalid", arguments_)).rejects.toThrow("Invalid search parameters");
+    await expect(run(arguments_)).rejects.toThrow("Invalid search parameters");
   }
   expect(await Bun.file(marker).exists()).toBe(false);
   const result = await search({ pattern: "hit", context: 20 }, { executable: file });
@@ -272,9 +263,9 @@ test("display budgets omit whole path identities while retaining later paths and
 
 test("long regex errors retain the failure reason in both search modes", async () => {
   const pattern = Array.from({ length: 40 }, (_, index) => `symbol${index}`).join("|") + "(";
-  const tool = createSearchTool(cwd, { maxOutputBytes: 1024 });
+  const run = searcher(cwd, { maxOutputBytes: 1024 });
   for (const outputMode of ["content", "files"] as const) {
-    const result = await tool.execute("invalid-regex", { pattern, outputMode });
+    const result = await run({ pattern, outputMode });
     const visible = result.content[0]!.text;
     expect(result.isError).toBe(true);
     expect(result.details.scanComplete).toBe(false);
@@ -329,7 +320,7 @@ test("files cancellation waits for the child and pre-canceled requests do not sp
   const marker = join(cwd, "pid");
   const file = await executable(`import { writeFileSync } from "node:fs"; process.on("SIGTERM", () => {}); writeFileSync(${JSON.stringify(marker)}, String(process.pid)); setInterval(() => {}, 1000);`);
   const controller = new AbortController();
-  const call = createSearchTool(cwd, { executable: file }).execute("cancel", { pattern: "hit", outputMode: "files" }, controller.signal);
+  const call = searcher(cwd, { executable: file })({ pattern: "hit", outputMode: "files" }, controller.signal);
   const handled = call.then(() => { throw new Error("Search unexpectedly completed"); }, (error: Error) => error);
   let pid: number | undefined;
   try {
@@ -340,7 +331,7 @@ test("files cancellation waits for the child and pre-canceled requests do not sp
     expect((await handled).name).toBe("AbortError");
     expect(() => process.kill(pid!, 0)).toThrow();
     await rm(marker);
-    await expect(createSearchTool(cwd, { executable: file }).execute("pre-cancel", { pattern: "hit", outputMode: "files" }, controller.signal)).rejects.toThrow();
+    await expect(searcher(cwd, { executable: file })({ pattern: "hit", outputMode: "files" }, controller.signal)).rejects.toThrow();
     expect(await Bun.file(marker).exists()).toBe(false);
   } finally { controller.abort(); await handled; }
 });
@@ -361,11 +352,7 @@ test("find excludes .git and keeps the limit for real files", async () => {
     await writeFile(join(root, ".gitignore"), "ignored/\n");
     await mkdir(join(root, "ignored"), { recursive: true });
     await writeFile(join(root, "ignored/c.ts"), "export const c = 3;\n");
-    const find = createFindTool(root);
-    const run = async (input: Record<string, unknown>) => {
-      const result = await find.execute("find", input as never, undefined, undefined, { cwd: root } as never);
-      return result.content.flatMap(block => block.type === "text" ? [block.text] : []).join("\n");
-    };
+    const run = async (input: Parameters<typeof findFiles>[1]) => (await findFiles(root, input)).content[0]!.text;
     const all = await run({ pattern: "*" });
     expect(all).not.toContain(".git/");
     expect(all).toContain("src/a.ts");

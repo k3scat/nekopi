@@ -59,8 +59,7 @@ test("the pinned Bun CLI agrees with Node for every command", async () => {
     { args: ["find", "*.ts", "src"] },
     { args: ["patch", "--check"], input: "*** Begin Patch\n*** Update File: src/sample.ts\n@@\n-  return a + b;\n+  return a - b;\n*** End Patch\n" },
     { args: ["patch"], input: "*** Begin Patch\n*** Update File: src/sample.ts\n@@\n-  return a + b;\n+  return a - b;\n*** End Patch\n" },
-    { args: ["edit", "src/other.txt"], input: '[{"oldText":"needle","newText":"thread"}]' },
-    { args: ["edit", "src/other.txt"], input: "<<<<<<< SEARCH\nthread\n=======\nneedle\n>>>>>>> REPLACE\n" },
+    { args: ["edit", "src/other.txt"], input: "<<<<<<< SEARCH\nneedle\n=======\nthread\n>>>>>>> REPLACE\n" },
     { args: ["write", "src/new.txt"], input: "new content\n" },
     { args: ["read", "src/absent.txt"] },
   ];
@@ -79,7 +78,7 @@ test("the pinned Bun CLI agrees with Node for every command", async () => {
     for (const dir of dirs) {
       await writeFile(join(dir, "src/file-input.txt"), "before\n");
       await writeFile(join(dir, "input.patch"), patchInput);
-      await writeFile(join(dir, "input.edit"), '[{"oldText":"before","newText":"edited"}]');
+      await writeFile(join(dir, "input.edit"), "<<<<<<< SEARCH\nbefore\n=======\nedited\n>>>>>>> REPLACE\n");
       await writeFile(join(dir, "input.write"), "written from a file\n");
     }
     for (const [args, file] of [

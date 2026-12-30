@@ -8,7 +8,7 @@ test("completion rules reach the provider once across requests and reload while 
   const prompts: string[] = [];
   let settled = 0;
   const fixture = await createSdkFixture({ loadPackage: true, useDefaultSystemPrompt: true, tools: ["read", "write"],
-    sixTools: true,
+    withoutNek: true,
     extensions: [pi => {
       pi.on("before_agent_start", event => {
         event.systemPromptOptions.promptGuidelines.push("Preserve the host output format.");

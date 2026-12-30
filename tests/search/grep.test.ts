@@ -2,16 +2,15 @@ import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { chmod, copyFile, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { fauxAssistantMessage, fauxToolCall } from "@earendil-works/pi-ai";
-import { createReadToolDefinition } from "@earendil-works/pi-coding-agent";
-import evidenceSearchExtension, { createSearchTool, resolveRipgrep, type SearchRow, type SearchOptions } from "../../src/tools/search.ts";
-import { createSdkFixture } from "../helpers/model-server.ts";
+import type { SearchOptions, SearchRow } from "../../src/tools/search/core.ts";
+import { resolveRipgrep } from "../../src/tools/search/ripgrep.ts";
+import { searcher } from "../helpers/search.ts";
 
 let cwd: string;
 beforeEach(async () => { cwd = await mkdtemp(join(tmpdir(), "nekopi-evidence-")); });
 afterEach(async () => { await rm(cwd, { recursive: true, force: true }); });
 const search = async (args: unknown, options?: SearchOptions) => {
-  const result = await createSearchTool(cwd, options).execute("test", args);
+  const result = await searcher(cwd, options)(args);
   if (!("rows" in result.details)) throw new Error("Expected content search result.");
   return { ...result, details: result.details };
 };
@@ -23,11 +22,11 @@ const CONTROL = /[\u0000-\u0008\u000a-\u001f\u007f-\u009f\u2028\u2029]/u;
 /** Mirror the tool's rendering so format changes stay explicit in one place. */
 // The path heads its group of hits instead of leading every line, so a
 // rendered line carries only what differs between lines of one file.
-function rendered(row: SearchRow, excerpt: { start: number; end: number; text: string }, sampled = false): string {
+function rendered(row: SearchRow, excerpt: { start: number; end: number; text: string }): string {
   const separator = row.kind === "match" ? ":" : "-";
   const lead = excerpt.start > 0 ? "\u2026" : "", trail = excerpt.end < row.sourceBytes ? "\u2026" : "";
   const body = row.encodingLoss || CONTROL.test(excerpt.text) ? JSON.stringify(excerpt.text) : `${lead}${excerpt.text}${trail}`;
-  return `  ${row.line}${separator}${sampled ? " [sample]" : ""} ${body}`;
+  return `  ${row.line}${separator} ${body}`;
 }
 
 /** The heading a group of hits in one file now carries once. */
@@ -35,12 +34,12 @@ function fileHeading(row: SearchRow): string {
   return UNSAFE_PATH.test(row.path) ? JSON.stringify(row.path) : row.path;
 }
 
-function checkEvidence(row: SearchRow, source: Buffer, visible: string, sampled = false) {
+function checkEvidence(row: SearchRow, source: Buffer, visible: string) {
   expect(row.sourceBytes).toBe(source.length);
   expect(visible).toContain(fileHeading(row));
   for (const excerpt of row.excerpts) {
     expect(excerpt.text).toBe(source.subarray(excerpt.start, excerpt.end).toString("utf8"));
-    expect(visible).toContain(rendered(row, excerpt, sampled));
+    expect(visible).toContain(rendered(row, excerpt));
   }
 }
 
@@ -97,7 +96,7 @@ describe("search", () => {
     await rm(managed);
     expect(await resolveRipgrep(agentDir, pathDir, cwd)).toBe(fallback);
     await rm(fallback);
-    await expect(resolveRipgrep(agentDir, pathDir, cwd)).rejects.toThrow("ripgrep is unavailable");
+    await expect(resolveRipgrep(agentDir, pathDir, cwd)).rejects.toThrow("ripgrep (rg) is not installed");
   });
 
   test("uses literal relative and absolute paths without expanding @ or ~", async () => {
@@ -108,25 +107,6 @@ describe("search", () => {
         expect(result.isError).not.toBe(true);
         expect(result.details.rows.map(row => row.path)).toEqual([filename.startsWith("@") ? `./${filename}` : filename]);
         expect(text(result)).toContain("requested evidence");
-      }
-    }
-  });
-
-  test("returned search paths can be handed to native read without mention or home expansion", async () => {
-    await mkdir(join(cwd, "@scope"));
-    await mkdir(join(cwd, "~"));
-    await writeFile(join(cwd, "literal.txt"), "different file\n");
-    const native = createReadToolDefinition(cwd);
-    for (const filename of ["@literal.txt", "@scope/member.txt", "~/literal.txt"]) {
-      const source = `requested evidence in ${filename}\n`;
-      await writeFile(join(cwd, filename), source);
-      for (const outputMode of ["content", "files"] as const) {
-        const result = await createSearchTool(cwd).execute("search", { pattern: "requested evidence", path: filename, outputMode });
-        const paths = "rows" in result.details ? result.details.rows.map(row => row.path) : result.details.files;
-        expect(paths).toHaveLength(1);
-        const read = await native.execute("read", { path: paths[0]! }, undefined, undefined, { cwd } as never);
-        expect(read.content).toEqual([{ type: "text", text: source }]);
-        expect(result.content[0]!.text).toContain(paths[0]);
       }
     }
   });
@@ -264,95 +244,6 @@ describe("search", () => {
     expect(text(overflow)).toContain("Incomplete: 101 matching lines found, 100 shown.");
   });
 
-  test("per-file sampling preserves source evidence across dense and sparse files", async () => {
-    await writeFile(join(cwd, "translations.txt"), "decodePayload label\n".repeat(200));
-    await writeFile(join(cwd, "codec.ts"), "export function decodePayload(raw: string) {}\n");
-    const result = await search({ pattern: "decodePayload", maxMatchesPerFile: 1, limit: 2 });
-    expect(result.isError).not.toBe(true);
-    expect(result.details.rows.map(row => row.path).sort()).toEqual(["codec.ts", "translations.txt"]);
-    expect(result.details).toMatchObject({ observedMatchingLines: 2, scanComplete: false, resultOverflow: false,
-      maxMatchesPerFile: 1, omittedMatchingLines: 0, omittedSpans: 0 });
-    expect(result.details.filesAtMatchLimit?.sort()).toEqual(["codec.ts", "translations.txt"]);
-    for (const row of result.details.rows) {
-      const source = row.path === "codec.ts" ? "export function decodePayload(raw: string) {}" : "decodePayload label";
-      checkEvidence(row, Buffer.from(source), text(result), true);
-      expect(text(result)).toContain(`${row.path}\n`);
-      expect(text(result)).toContain(`  1: [sample] ${source}`);
-    }
-    expect(text(result)).toContain("Per-file cap 1 reached in 2 file(s) marked [sample]");
-    // Removing the cap recovers every match, without changing the pattern or scope.
-    const full = await search({ pattern: "decodePayload", path: "translations.txt", limit: 250 });
-    expect(full.details).toMatchObject({ observedMatchingLines: 200, scanComplete: true, resultOverflow: false });
-    expect(full.details.rows).toHaveLength(200);
-    expect(full.details.filesAtMatchLimit).toBeUndefined();
-    expect(text(full)).not.toContain("[sample]");
-  });
-
-  test("per-file cap distinguishes below-cap completion from possible unseen matches", async () => {
-    await writeFile(join(cwd, "two.txt"), "hit one\nhit two\n");
-    const below = await search({ pattern: "hit", maxMatchesPerFile: 3 });
-    expect(below.details).toMatchObject({ scanComplete: true, filesAtMatchLimit: [], observedMatchingLines: 2 });
-    expect(text(below)).not.toContain("two.txt:1: [sample]");
-    const exact = await search({ pattern: "hit", maxMatchesPerFile: 2 });
-    expect(exact.details).toMatchObject({ scanComplete: false, resultOverflow: false, filesAtMatchLimit: ["two.txt"] });
-    // A capped scan cannot establish whether another match exists after the cap.
-    expect(text(exact)).toContain("Incomplete: the scan stopped early");
-    const empty = await search({ pattern: "absent", maxMatchesPerFile: 1 });
-    expect(empty.details).toMatchObject({ scanComplete: true, filesAtMatchLimit: [], observedMatchingLines: 0 });
-    expect(text(empty)).toContain("No matches found.");
-  });
-
-  test("per-file cap retains context, literal Unicode spans and output bounds", async () => {
-    await writeFile(join(cwd, "codec.ts"), "before\n界🙂 hit.*\nafter\nhit.* again\n");
-    const result = await search({ pattern: "hit.*", literal: true, path: "codec.ts", maxMatchesPerFile: 1, context: 1 });
-    expect(result.details.rows.map(row => [row.line, row.kind])).toEqual([[1, "context"], [2, "match"], [3, "context"]]);
-    const row = result.details.rows[1]!;
-    expect(row.matches).toEqual([{ start: Buffer.byteLength("界🙂 "), end: Buffer.byteLength("界🙂 hit.*") }]);
-    checkEvidence(row, Buffer.from("界🙂 hit.*"), text(result), true);
-    expect(text(result)).not.toContain("again");
-    const bounded = await search({ pattern: "hit.*", literal: true, maxMatchesPerFile: 1 }, { maxOutputBytes: 1024 });
-    expect(Buffer.byteLength(text(bounded))).toBeLessThanOrEqual(1024);
-    expect(text(bounded)).toContain("Per-file cap 1 reached in");
-  });
-
-  test("per-file limits retain global overflow and partial-root failure semantics", async () => {
-    for (const file of ["a.txt", "b.txt", "c.txt"]) await writeFile(join(cwd, file), "hit\nhit\n");
-    const overflow = await search({ pattern: "hit", maxMatchesPerFile: 1, limit: 2 });
-    expect(overflow.details).toMatchObject({ observedMatchingLines: 3, resultOverflow: true, scanComplete: false });
-    expect(overflow.details.rows).toHaveLength(2);
-    const partial = await search({ pattern: "hit", path: ["a.txt", "missing"], maxMatchesPerFile: 1 });
-    expect(partial.isError).toBe(true);
-    expect(partial.details.rows.map(row => row.path)).toEqual(["a.txt"]);
-    expect(partial.details.scanComplete).toBe(false);
-    expect(text(partial)).toContain("missing");
-  });
-
-  test("per-file limits reject invalid values and meaningless files-mode combinations", async () => {
-    for (const maxMatchesPerFile of [0, -1, 1.5, 1001, "1", null]) {
-      await expect(search({ pattern: "hit", maxMatchesPerFile })).rejects.toThrow("Invalid search parameters");
-    }
-    await expect(createSearchTool(cwd).execute("invalid", { pattern: "hit", outputMode: "files", maxMatchesPerFile: 1 }))
-      .rejects.toThrow("content mode only");
-  });
-
-  test("per-file sampling marks retained evidence even when its end event is cut off", async () => {
-    const prefix = JSON.stringify(matchEvent()) + "\n";
-    const file = await executable(`process.stdout.write(${JSON.stringify(prefix + "x".repeat(1000))});`);
-    const result = await search({ pattern: "hit", maxMatchesPerFile: 1 }, { executable: file, maxStreamBytes: Buffer.byteLength(prefix) });
-    expect(result.isError).toBe(true);
-    expect(result.details).toMatchObject({ scanComplete: false, filesAtMatchLimit: ["sample.txt"] });
-    expect(text(result)).toContain("sample.txt\n  1: [sample] hit");
-    expect(text(result)).toContain("stream byte limit");
-  });
-
-  test("overlapping roots do not combine separate file visits into a false per-file cap", async () => {
-    await writeFile(join(cwd, "two.txt"), "hit one\nhit two\n");
-    const result = await search({ pattern: "hit", path: ["two.txt", cwd], maxMatchesPerFile: 3 });
-    expect(result.details).toMatchObject({ scanComplete: true, observedMatchingLines: 4, filesAtMatchLimit: [] });
-    expect(result.details.rows).toHaveLength(4);
-    expect(text(result)).not.toContain("two.txt:1: [sample]");
-  });
-
   test("reports oversized matching evidence and output omissions without claiming it was shown", async () => {
     await writeFile(join(cwd, "huge.txt"), "x".repeat(3000) + "\n");
     const result = await search({ pattern: "x+" }, { maxOutputBytes: 1024 });
@@ -447,7 +338,7 @@ describe("search", () => {
     const pidFile = join(cwd, "pid");
     const file = await executable(`import { writeFileSync } from "node:fs"; writeFileSync(${JSON.stringify(pidFile)}, String(process.pid)); setInterval(() => {}, 1000);`);
     const controller = new AbortController();
-    const call = createSearchTool(cwd, { executable: file }).execute("cancel", { pattern: "hit" }, controller.signal);
+    const call = searcher(cwd, { executable: file })({ pattern: "hit" }, controller.signal);
     const handled = call.then(() => { throw new Error("Search unexpectedly completed"); }, (error: Error) => error);
     let pid: number | undefined;
     try {
@@ -459,36 +350,8 @@ describe("search", () => {
       expect((await handled).name).toBe("AbortError");
       expect(() => process.kill(pid!, 0)).toThrow();
       await rm(pidFile);
-      await expect(createSearchTool(cwd, { executable: file }).execute("pre-cancel", { pattern: "hit" }, controller.signal)).rejects.toThrow();
+      await expect(searcher(cwd, { executable: file })({ pattern: "hit" }, controller.signal)).rejects.toThrow();
       expect(await Bun.file(pidFile).exists()).toBe(false);
     } finally { controller.abort(); await handled; }
-  });
-
-  test("Pi SDK registers the optional grep override and searches the session cwd", async () => {
-    const fixture = await createSdkFixture({ extensions: [evidenceSearchExtension] });
-    try {
-      const source = "前".repeat(700) + "NEEDLE";
-      await mkdir(join(fixture.cwd, "first")); await mkdir(join(fixture.cwd, "second"));
-      await writeFile(join(fixture.cwd, "first", "session-only.txt"), source + "\n");
-      await writeFile(join(fixture.cwd, "first", "excluded.generated.txt"), "NEEDLE outside requested glob\n");
-      await writeFile(join(fixture.cwd, "second", "additional.txt"), "NEEDLE second requested root\n");
-      await writeFile(join(fixture.cwd, "outside.txt"), "NEEDLE outside requested roots\n");
-      fixture.setResponses([
-        fauxAssistantMessage(fauxToolCall("grep", { pattern: "NEEDLE", path: ["first", "second"], glob: ["*.txt", "!*.generated.txt"], maxMatchesPerFile: 2 }), { stopReason: "toolUse" }),
-        fauxAssistantMessage("Found the requested evidence."),
-      ]);
-      await fixture.session.prompt("Search the current directory for NEEDLE.");
-      const result = fixture.session.messages.find((message) => message.role === "toolResult" && message.toolName === "grep");
-      if (result?.role !== "toolResult") throw new Error("Missing registered grep result");
-      expect(result.isError).toBe(false);
-      expect(result.details).toMatchObject({ maxMatchesPerFile: 2, filesAtMatchLimit: [] });
-      const output = result.content.flatMap((block) => block.type === "text" ? [block.text] : []).join("\n");
-      expect(output).toContain("NEEDLE");
-      expect(output).toMatch(/first\/session-only\.txt\n {2}1: \u2026/);
-      expect(output).toContain("second/additional.txt\n  1: NEEDLE second requested root");
-            expect(output).not.toContain("excluded.generated.txt");
-      expect(output).not.toContain("outside.txt");
-      expect(fixture.errors).toEqual([]);
-    } finally { await fixture.cleanup(); }
   });
 });

@@ -32,15 +32,14 @@ test("write with empty stdin creates a file but never erases one", async () => {
   } finally { await rm(cwd, { recursive: true, force: true }); }
 });
 
-test("edit names the replacement shape it needs instead of crashing on another", async () => {
+test("edit shows the block format when it is given something else", async () => {
   const cwd = await mkdtemp(join(tmpdir(), "nekocli-edit-shape-"));
   const edit = (text: string) => runNekocli(["edit", "a.txt"], cwd, async () => text);
   try {
     await writeFile(join(cwd, "a.txt"), "old\n");
-    for (const text of ['[{"old_string":"old","new_string":"new"}]', '[{"oldText":"old"}]', "[]", "[null]"]) {
-      await expect(edit(text)).rejects.toThrow("edit needs string oldText and newText");
+    for (const text of ['[{"oldText":"old","newText":"new"}]', "--- a/a.txt\n+++ b/a.txt\n@@ -1 +1 @@\n-old\n+new\n"]) {
+      await expect(edit(text)).rejects.toThrow("edit takes blocks on stdin; use patch for a unified diff:\n<<<<<<< SEARCH");
     }
-    await expect(edit('[{"oldText":"old","newText":"new")]')).rejects.toThrow(/as JSON: .+\. Use patch/u);
     expect(await readFile(join(cwd, "a.txt"), "utf8")).toBe("old\n");
   } finally { await rm(cwd, { recursive: true, force: true }); }
 });
@@ -49,7 +48,7 @@ test("CLI edit refuses absolute, parent and symlink escapes but allows paths and
   const parent = await mkdtemp(join(tmpdir(), "nekocli-edit-"));
   const cwd = join(parent, "workspace");
   const edit = (path: string) => runNekocli(["edit", path], cwd,
-    async () => '[{"oldText":"safe","newText":"changed"}]');
+    async () => block("safe\n", "changed\n"));
   try {
     await mkdir(cwd);
     await writeFile(join(parent, "outside.txt"), "safe\n");
@@ -64,8 +63,8 @@ test("CLI edit refuses absolute, parent and symlink escapes but allows paths and
     await writeFile(join(cwd, "file\u00a0name.txt"), "safe\n");
     await symlink(join(parent, "outside.txt"), join(cwd, "file name.txt"));
     for (const path of ["@../outside.txt", "file\u00a0name.txt"]) {
-      // Pi before 1.11 rewrites these names, so the edit is refused there instead of taken literally.
-      await edit(path).catch(() => undefined);
+      await edit(path);
+      expect(await readFile(join(cwd, path), "utf8")).toBe("changed\n");
       expect(await readFile(join(parent, "outside.txt"), "utf8")).toBe("safe\n");
     }
     await writeFile(join(cwd, "local.txt"), "safe\n");
@@ -92,7 +91,7 @@ test("every command takes an absolute path inside the workspace and shows it as 
         expect((await run(["read", path, ...args])).text).toStartWith('File "src/a.ts"');
       }
       expect((await run(["edit", path], block("export const one = 1;\n", "export const one = 2;\n"))).text).toStartWith("Edited src/a.ts");
-      await run(["edit", path], '[{"oldText":"one = 2","newText":"one = 3"}]');
+      await run(["edit", path], block("export const one = 2;\n", "export const one = 3;\n"));
       expect((await run(["patch"], `*** Begin Patch\n*** Update File: ${path}\n@@\n-export const one = 3;\n+export const one = 4;\n*** End Patch\n`)).text)
         .toContain("\nsrc/a.ts: 1 hunk(s)");
       for (const [from, to, header] of [[4, 5, "@@"], [5, 6, "@@ -1 +1 @@"]] as const) {

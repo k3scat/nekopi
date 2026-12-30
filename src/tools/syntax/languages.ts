@@ -4,7 +4,7 @@
  * Each entry names the grammar to load and the node types that matter for an
  * outline. The walk reads a declaration's `name` field when it has one, so this
  * table stays close to the grammar instead of encoding query strings. Node type
- * names come from the shipped grammars; see tests/outline.test.ts for coverage.
+ * names come from the shipped grammars.
  */
 export interface LanguageRules {
   /** Grammar basename inside the wasm bundle, without the tree-sitter- prefix. */
@@ -169,6 +169,9 @@ const LANGUAGES: Record<string, LanguageRules> = {
     containers: new Set([]),
   },
 };
+
+/** Every grammar in use, for packaging. */
+export const GRAMMARS: readonly string[] = Object.values(LANGUAGES).map(rules => rules.grammar);
 
 /**
  * Extension to language. C and C++ headers share the C++ grammar: it accepts C

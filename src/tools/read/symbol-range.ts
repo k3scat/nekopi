@@ -1,8 +1,7 @@
-import { readFile } from "node:fs/promises";
 import { isParsed, parseSource } from "../syntax/parser.ts";
 import { findSymbol, outlineOf, type Symbol } from "../syntax/symbols.ts";
 import { nextSpan, shellQuote } from "./cli-budget.ts";
-import type { SourceRange } from "./ranges.ts";
+import type { SourceRange } from "./range-output.ts";
 import { mapOf, UNBOUNDED_LINES } from "./structure.ts";
 
 const MAX_LISTED = 24;
@@ -104,10 +103,9 @@ function rangeOf({ kind, name, startLine: start, endLine, children }: Symbol, pa
  * the right one. An ambiguous name returns every candidate range rather than
  * choosing one.
  */
-export async function symbolRanges(absolutePath: string, displayPath: string, query: string, source?: string): Promise<SourceRange[]> {
+export async function symbolRanges(displayPath: string, query: string, source: string): Promise<SourceRange[]> {
   if (!query.trim() || query.length > 256) throw new Error("symbol must be a nonblank name of at most 256 characters.");
-  const text = source ?? await readFile(absolutePath, "utf8");
-  const parsed = await parseSource(displayPath, text);
+  const parsed = await parseSource(displayPath, source);
   if (!isParsed(parsed)) throw new Error(`Cannot resolve a symbol in ${displayPath}: ${parsed.detail}`);
   let symbols: Symbol[];
   try {

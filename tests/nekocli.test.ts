@@ -344,12 +344,12 @@ test("patch applies several files at once and names the text it could not find",
 test("edit takes one shape, and write stays inside the workspace", async () => {
   const root = await workspace({ "a.ts": "export const a = 1;\n" });
   try {
-    const edited = await run(root, ["edit", "a.ts"], '[{"oldText": "a = 1", "newText": "a = 42"}]');
+    const edited = await run(root, ["edit", "a.ts"], "<<<<<<< SEARCH\nexport const a = 1;\n=======\nexport const a = 42;\n>>>>>>> REPLACE\n");
     expect(edited.text).toContain("1 block");
     expect(await Bun.file(join(root, "a.ts")).text()).toBe("export const a = 42;\n");
     // Shell quoting cannot carry a newline, so a flag form is not offered and
     // malformed stdin points at the command that can.
-    await expect(run(root, ["edit", "a.ts"], "oldText=a")).rejects.toThrow("patch for a unified diff");
+    await expect(run(root, ["edit", "a.ts"], "a = 42")).rejects.toThrow("patch for a unified diff");
     const written = await run(root, ["write", "new/b.ts"], "export const b = 2;\n");
     expect(written.text).toContain("new/b.ts");
     expect(await Bun.file(join(root, "new/b.ts")).text()).toBe("export const b = 2;\n");
@@ -374,20 +374,6 @@ test("the shell mode sends one tool and one prompt section instead of five schem
       // Pi tells the model to use bash for `ls, rg, find` when no such tool is
       // selected, so the section has to supersede it rather than sit beside it.
       expect(prompt).toContain("Prefer it to rg, cat and sed");
-      return fauxAssistantMessage("Ready.");
-    }]);
-    await fixture.session.prompt("Report readiness.");
-    expect(fixture.errors).toEqual([]);
-  } finally { await fixture.cleanup(); }
-});
-
-test("the six tool shape is reached by setting nekocli.enabled to false", async () => {
-  const fixture = await createSdkFixture({ useDefaultSystemPrompt: true, sixTools: true });
-  try {
-    fixture.setResponses([context => {
-      const tools = getCurrentTools(context.messages).map(tool => tool.name);
-      for (const covered of ["grep", "find", "read", "edit", "write", "bash"]) expect(tools).toContain(covered);
-      expect(getCurrentSystemPrompt(context.messages)).not.toContain("nekocli");
       return fauxAssistantMessage("Ready.");
     }]);
     await fixture.session.prompt("Report readiness.");

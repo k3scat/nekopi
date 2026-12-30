@@ -36,11 +36,8 @@ interface ToolBudget {
 
 interface SectionBudget { name: string; pi: number; nekopi: number; total: number }
 
-/** Plain Pi, the default CLI surface, or the native-tool fallback. */
-export type Shape = "pi" | "default" | "sixTools";
-
-/** Only plain Pi and the default surface are recorded in the baseline. */
-export type BaselineShape = "pi" | "default";
+/** Plain Pi, or NekoPi. */
+export type Shape = "pi" | "default";
 
 export interface Budget {
   version: string;
@@ -56,10 +53,10 @@ export interface Budgets {
   version: string;
   piVersion: string;
   tokenizerEncoding: "o200k_base";
-  shapes: Record<BaselineShape, Budget>;
+  shapes: Record<Shape, Budget>;
 }
 
-export const SHAPES: readonly BaselineShape[] = ["pi", "default"];
+export const SHAPES: readonly Shape[] = ["pi", "default"];
 
 /** Every `description` string in a JSON schema, which the model reads in full. */
 function schemaDescriptions(value: unknown, found: string[] = []): string[] {
@@ -74,7 +71,7 @@ function schemaDescriptions(value: unknown, found: string[] = []): string[] {
   return found;
 }
 
-export async function capture(options: { omitNekopi?: boolean; sixTools?: boolean } = {}) {
+export async function capture(options: { omitNekopi?: boolean } = {}) {
   const fixture = await createSdkFixture({ useDefaultSystemPrompt: true, ...options });
   try {
     const requests: TranscriptContext[] = [];
@@ -111,11 +108,10 @@ function toolGuidance(session: { getAllTools(): ReadonlyArray<Record<string, unk
 }
 
 export async function measure(shape: Shape = "default"): Promise<Budget> {
-  const sixTools = shape === "sixTools";
   // The baseline is measured against itself, so its nekopi share is zero by
   // construction rather than by subtracting a number from itself.
   const bare = await capture({ omitNekopi: true });
-  const full = shape === "pi" ? bare : await capture({ sixTools });
+  const full = shape === "pi" ? bare : await capture();
   const paths = [getPackageDir(), full.cwd, bare.cwd];
   const names = [...new Set([...full.sections.keys(), ...bare.sections.keys()])];
   const sections: SectionBudget[] = names.map(name => {
@@ -163,8 +159,7 @@ function delta(current: number, previous: number | undefined): string {
 }
 
 function render(budget: Budget, previous?: Budget): string {
-  const shape = { pi: "plain Pi, the baseline", default: "nekopi, one tool",
-    sixTools: "nekopi, native tools" }[budget.shape];
+  const shape = { pi: "plain Pi, the baseline", default: "nekopi, one tool" }[budget.shape];
   const lines = [`Prompt budget  nekopi ${budget.version} (Pi ${budget.piVersion})  ${shape}`,
     "o200k_base proxy; provider token usage can differ.", ""];
   const row = (label: string, value: number, before?: number) =>

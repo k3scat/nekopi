@@ -24,7 +24,7 @@ export const COMMANDS: readonly Command[] = [
     note: "-n numbers the lines; --symbol accepts grep declaration labels with a file; without a file, searches bare names" },
   { name: "patch", args: "[--check]", flags: ["--check", "-n", "--dry-run"],
     note: "unified diff on stdin; several files in one call; \"@@ 246\" pins a hunk to a line" },
-  { name: "edit", args: "<file>", note: "SEARCH/REPLACE blocks on stdin, or [{\"oldText\": \"...\", \"newText\": \"...\"}]" },
+  { name: "edit", args: "<file>", note: "SEARCH/REPLACE blocks on stdin" },
   { name: "write", args: "<file>", note: "new file or full rewrite, on stdin" },
 ];
 
@@ -45,5 +45,6 @@ export function usage(): string {
     const tail = [SHOWN[command.name], command.note].filter(Boolean).join("  ");
     return tail ? `${left[index]!.padEnd(width)}${tail}` : left[index]!;
   });
-  return `nek <command> [...]\n\n${rows.join("\n")}\n\nUse -- before positional patterns or paths that start with "-".\nOutput is capped and search hits name the symbol containing them.`;
+  return `nek <command> [...]\n\n${rows.join("\n")}\n\nUse -- before positional patterns or paths that start with "-".\nOutput is capped and search hits name the symbol containing them.
+nek --guide prints instructions for a coding agent; nek --version prints the version.`;
 }

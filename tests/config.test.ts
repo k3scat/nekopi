@@ -1,5 +1,5 @@
 import { afterEach, expect, test } from "bun:test";
-import { copyFile, mkdtemp, mkdir, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, mkdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { loadConfig } from "../src/config.ts";
@@ -45,12 +45,6 @@ test("rejects typos, invalid limits and prototype keys without coercion", async 
     await writeFile(path.join(dirs.agentDir, "nekopi.json"), value);
     await expect(loadConfig({ ...dirs, trustedProject: true })).rejects.toThrow();
   }
-});
-
-test("the example configuration loads", async () => {
-  const dirs = await fixture();
-  await copyFile(path.join(import.meta.dir, "../nekopi.example.json"), path.join(dirs.agentDir, "nekopi.json"));
-  expect((await loadConfig({ ...dirs, trustedProject: false })).sources.user.status).toBe("loaded");
 });
 
 for (const [section, message] of [["sourceTools", "there is no mode to select"], ["delegation", "nekopi-lab"],

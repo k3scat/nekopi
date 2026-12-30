@@ -59,7 +59,7 @@ test("end of options preserves literal dash-prefixed paths across source command
   expect((await runNekocli(["grep", "-e", "--frozen", "--", "--files"], root)).text).toContain("1: --frozen");
   expect((await runNekocli(["grep", "-e", "--frozen", "--glob", "--files"], root)).text).toContain("1: --frozen");
   expect((await runNekocli(["read", "--lines", "1", "--", "-odd.ts"], root)).text).toContain("export const value = 1;");
-  await runNekocli(["edit", "--", "-odd.ts"], root, async () => '[{"oldText":"value = 1","newText":"value = 2"}]');
+  await runNekocli(["edit", "--", "-odd.ts"], root, async () => '<<<<<<< SEARCH\nexport const value = 1;\n=======\nexport const value = 2;\n>>>>>>> REPLACE\n');
   expect(await readFile(join(root, "-odd.ts"), "utf8")).toContain("value = 2");
   await runNekocli(["write", "--", "--limit"], root, async () => "--files\n");
   expect((await runNekocli(["grep", "--", "--files", "--limit"], root)).text).toContain("1: --files");

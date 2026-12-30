@@ -66,7 +66,7 @@ const cases = [
   ["read-symbol", ["read", "large/module0.ts", "--symbol", "finalMember"]],
   ["lookup-symbol", ["read", "--symbol", "perf_target"]],
   ["write", ["write", "benchmark-output.txt"], "benchmark\n"],
-  ["edit", ["edit", "benchmark-edit.txt"], '[{"oldText":"before","newText":"after"}]'],
+  ["edit", ["edit", "benchmark-edit.txt"], "<<<<<<< SEARCH\nbefore\n=======\nafter\n>>>>>>> REPLACE\n"],
   ["patch-check", ["patch", "--check"], patch],
 ];
 const results = [];

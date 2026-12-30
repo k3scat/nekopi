@@ -5,7 +5,7 @@ import { searchFiles } from "../search/files.ts";
 const MAX_OUTPUT_BYTES = 16 * 1024, MAX_STREAM_BYTES = 8 * 1024 * 1024;
 
 export async function findFiles(cwd: string, input: { pattern: string; path?: string | string[]; limit?: number },
-  options: { executable?: string; maxOutputBytes?: number } = {}, signal?: AbortSignal, agentDir?: () => string) {
+  options: { executable?: string; maxOutputBytes?: number } = {}, signal?: AbortSignal) {
   if (!input || typeof input.pattern !== "string" || !input.pattern) {
     throw new Error("find needs a glob pattern.");
   }
@@ -14,7 +14,7 @@ export async function findFiles(cwd: string, input: { pattern: string; path?: st
     throw new Error("limit takes 1 to 1000.");
   }
   signal?.throwIfAborted();
-  const executable = options.executable ?? await resolveRipgrep(agentDir?.(), undefined, cwd);
+  const executable = options.executable ?? await resolveRipgrep(undefined, undefined, cwd);
   signal?.throwIfAborted();
   // Honor ignore files outside Git repositories. Broad inclusion globs can
   // re-include ignored directories, so omit them for match-everything patterns.

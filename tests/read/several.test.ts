@@ -60,7 +60,7 @@ test("chained commands share what one Claude Code call can show", async () => {
   };
   const shared = await chain({ ...process.env, CLAUDECODE: "1" });
   expect(Buffer.byteLength(shared)).toBeLessThan(30_000);
-  expect(shared).toContain("[Read output limited");
+  expect(shared).toMatch(/\[\d+ more lines in file\. Run nek read/u);
   expect(shared).toContain("so nek read wide.txt --limit 400 did not run");
   expect((await chain(process.env)).match(/^Source lines 1-400\.$/gmu)).toHaveLength(5);
 }, 30_000);

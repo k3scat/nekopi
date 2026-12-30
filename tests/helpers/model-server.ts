@@ -37,16 +37,8 @@ interface FixtureOptions {
   omitNekopi?: boolean;
   /** Pretend `nekocli` cannot run, to exercise the default shape's fallback. */
   brokenLauncher?: boolean;
-  /**
-   * The six tool shape, for a test about the optional tools themselves.
-   *
-   * The default shape gives the model `bash` alone, so the registration,
-   * trust, allowlist and reload paths for `read`, `grep`, `find`, `edit` and
-   * `write` are only reachable with this set. It is spelled out at each call
-   * site rather than defaulted here, so the fixture keeps matching the product
-   * and a test that wants the older shape has to say so.
-   */
-  sixTools?: boolean;
+  /** Turn nek off, which leaves Pi's own tools. */
+  withoutNek?: boolean;
 }
 
 /** A real Pi SDK session with an in-process provider; never calls a model API. */
@@ -81,7 +73,7 @@ export async function createSdkFixture(options: FixtureOptions = {}) {
   try {
     await mkdir(join(cwd, ".pi"), { recursive: true });
     await mkdir(agentDir, { recursive: true });
-    const globalConfig = options.sixTools
+    const globalConfig = options.withoutNek
       ? { ...(options.globalConfig as Record<string, unknown> | undefined), nekocli: { enabled: false } }
       : options.globalConfig;
     if (globalConfig !== undefined) {

@@ -26,3 +26,10 @@ export const NEKOCLI_GUIDANCE = `Use bash for shell work. Source operations are 
   nek --help
 
 A grep regex of the form \`a|b|c\` answers several questions in one call. Use \`patch\` for any change that is multi-line or spans files; it applies them together or not at all, and names the lines a hunk could have meant. Long reads return a preview and symbol map; follow with \`--symbol\` or \`--lines\`. Keep large reads separate.`;
+
+/** `nek --guide`, for an agent instruction file such as AGENTS.md. */
+export const AGENT_GUIDE = `## nek
+
+${NEKOCLI_GUIDANCE}
+
+In Claude Code, \`nek read <image>\` shows the picture if its Bash call prints nothing else.`;

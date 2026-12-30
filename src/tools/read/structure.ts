@@ -1,4 +1,3 @@
-import { readFile } from "node:fs/promises";
 import { isParsed, parseSource } from "../syntax/parser.ts";
 import { outlineOf, type Symbol } from "../syntax/symbols.ts";
 
@@ -8,12 +7,6 @@ const MAX_DEPTH = 2;
 
 /** Default prefix for reads without an explicit selection. */
 export const UNBOUNDED_LINES = 200;
-
-export interface Shape {
-  /** Lines in the whole file, so a caller can tell whether the cap bit. */
-  lines: number;
-  text: string;
-}
 
 function render(symbols: readonly Symbol[], depth: number, lines: string[], budget: { left: number }): void {
   for (const symbol of symbols) {
@@ -42,17 +35,13 @@ export function mapOf(symbols: readonly Symbol[]): string[] {
   return omitted > 0 ? [...rendered, `(+${omitted} more; read a range for the rest)`] : rendered;
 }
 
-/** Omit the map when parsing is unavailable or finds no declarations. */
-export async function shapeOf(file: string, display: string): Promise<Shape | undefined> {
-  let text: string;
-  try { text = await readFile(file, "utf8"); } catch { return undefined; }
-  const lines = text.length ? text.split("\n").length - (text.endsWith("\n") ? 1 : 0) : 0;
-  const parsed = await parseSource(display, text);
+/** The map of one file, or nothing when it cannot be parsed or declares nothing. */
+export async function mapOfFile(path: string, text: string): Promise<string | undefined> {
+  const parsed = await parseSource(path, text);
   if (!isParsed(parsed)) return undefined;
   try {
     const { symbols } = outlineOf(parsed.tree.rootNode, parsed.rules, { includeMembers: false });
-    if (!symbols.length) return undefined;
-    return { lines, text: [`Shape of ${display}, to read a range from:`, ...mapOf(symbols)].join("\n") };
+    return symbols.length ? [`Shape of ${path}, to read a range from:`, ...mapOf(symbols)].join("\n") : undefined;
   } finally {
     parsed.tree.delete();
   }

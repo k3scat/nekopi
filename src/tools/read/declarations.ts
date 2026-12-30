@@ -1,3 +1,4 @@
+import { readFile } from "node:fs/promises";
 import { search, type FileSearchDetails } from "../search/core.ts";
 import { resolveInside } from "../workspace-path.ts";
 import { symbolRanges } from "./symbol-range.ts";
@@ -54,7 +55,7 @@ export async function declarationsOf(cwd: string, name: string, signal?: AbortSi
     }
     const file = await resolveInside(cwd, path).catch(() => undefined);
     if (!file) { unparsed++; continue; }
-    const ranges = await symbolRanges(file.absolute, file.display, name).catch((error: unknown) => {
+    const ranges = await symbolRanges(file.display, name, await readFile(file.absolute, "utf8")).catch((error: unknown) => {
       if (!(error instanceof Error) || !error.message.startsWith(`No symbol ${JSON.stringify(name)} in `)) unparsed++;
       return [];
     });
