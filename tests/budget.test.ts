@@ -89,14 +89,11 @@ test("the baseline records nekopi's own share, not Pi's", async () => {
  * The documentation may not quote a per request figure the baseline disagrees
  * with.
  *
- * This is the cheapest defect in the repository to reintroduce and it was
- * present: the same quantity read 675 in `README.md` and `docs/tools.md` and
- * 694 in `docs/direction.md` and a bench record, and the true figure was
- * neither. Prose cannot be generated, so it is checked instead: any number
- * written beside "tokens a request" has to be one the baseline holds.
+ * Prose cannot be generated, so any number written beside "tokens a request"
+ * has to be one the baseline holds.
  */
 describe("the documentation quotes the measured figures", () => {
-  for (const file of ["README.md", "docs/configuration.md", "docs/tools.md", "docs/development.md"]) {
+  for (const file of ["README.md", "docs/nek.md", "docs/nekopi.md", "docs/development.md"]) {
     test(file, async () => {
       const baseline = JSON.parse(await readFile(BASELINE, "utf8")) as Budgets;
       const allowed = new Set(SHAPES.map(shape => baseline.shapes[shape].total));
