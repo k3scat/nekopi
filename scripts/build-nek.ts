@@ -36,7 +36,7 @@ await Promise.all(["LICENSE", "README.md"].map(file => cp(path(file, root), path
 
 const { version, license, repository, homepage } = manifest;
 await writeFile(new URL("package.json", output), `${JSON.stringify({
-  name: "nekocli", version, license,
+  name: "@k3scat/nek", version, license,
   description: "Search, read and patch source from the shell, for coding agents.",
   repository, homepage, type: "module", bin: { nek: "nek.mjs" }, engines: { node: ">=22" },
 }, null, 2)}\n`);
