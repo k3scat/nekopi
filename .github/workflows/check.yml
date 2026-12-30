@@ -14,6 +14,7 @@ concurrency:
 
 jobs:
   check:
+    if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     strategy:
@@ -41,6 +42,7 @@ jobs:
   # pinned Pi, so the floor runs the SDK-facing suites only.
   pi-range:
     name: pi-range (${{ matrix.pi }})
+    if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     continue-on-error: ${{ matrix.pi == 'latest' }}
@@ -70,9 +72,27 @@ jobs:
           bun install --ignore-scripts
       - run: ${{ matrix.check }}
 
+  # Spares the approval when semantic-release would find nothing to release.
+  changes:
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      release: ${{ steps.commits.outputs.release }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      - id: commits
+        run: |
+          if git log "$(git describe --tags --abbrev=0)..HEAD" --format=%B \
+            | grep -E '^(feat|fix|perf)(\(.+\))?: |^[Rr]evert|^BREAKING CHANGE'; then
+            echo "release=true" >> "$GITHUB_OUTPUT"
+          fi
+
   release:
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-    needs: check
+    needs: changes
+    if: needs.changes.outputs.release == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     environment: npm
@@ -89,7 +109,12 @@ jobs:
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
           bun-version: 1.2.18
+      - name: Ensure ripgrep is installed
+        run: command -v rg || (sudo apt-get update && sudo apt-get install --yes ripgrep)
       - run: bun install --frozen-lockfile --ignore-scripts
+      # Without its nek.tgz, the last step can tell whether a release was made.
+      - name: Test what is about to be published
+        run: bun run check && rm nek.tgz
       - name: Publish package, tags, and GitHub release
         run: bun run release
         env:

@@ -58,7 +58,8 @@ CLI, [nekopi.md](nekopi.md) the Pi flavor, and this page the internals.
 
 ## Releases
 
-A push to `main` that passes the [checks](../.github/workflows/check.yml) is released by
+Pull requests run the [checks](../.github/workflows/check.yml). A push to `main` with
+something to release waits for approval, is tested once more, and is released by
 semantic-release: npm package, Git tag, and a GitHub release with `nek.tgz`, which is then
 published to npm as `@k3scat/nek`. Versions are not committed. Do not publish or tag by hand.
 
