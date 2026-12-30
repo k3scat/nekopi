@@ -111,3 +111,7 @@ jobs:
         run: bun run release
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      # Present only when the step above made a release.
+      - name: Publish nek to npm
+        if: hashFiles('nek.tgz') != ''
+        run: npm publish ./nek.tgz --access public

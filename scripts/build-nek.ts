@@ -32,7 +32,7 @@ await Promise.all(GRAMMARS.map(name => `tree-sitter-${name}.wasm`)
 const licenses = await Promise.all(["diff", "web-tree-sitter", "@vscode/tree-sitter-wasm"].map(async name =>
   `${name}\n\n${await readFile(path(`${name}/LICENSE`, modules), "utf8")}`));
 await writeFile(new URL("THIRD-PARTY-LICENSES", output), licenses.join("\n\n"));
-await cp(path("LICENSE", root), path("LICENSE", output));
+await Promise.all(["LICENSE", "README.md"].map(file => cp(path(file, root), path(file, output))));
 
 const { version, license, repository, homepage } = manifest;
 await writeFile(new URL("package.json", output), `${JSON.stringify({

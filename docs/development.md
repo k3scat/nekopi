@@ -59,8 +59,8 @@ CLI, [nekopi.md](nekopi.md) the Pi flavor, and this page the internals.
 ## Releases
 
 A push to `main` that passes the [checks](../.github/workflows/check.yml) is released by
-semantic-release: npm package, Git tag, and a GitHub release with `nek.tgz`. Versions are
-not committed. Do not publish or tag by hand.
+semantic-release: npm package, Git tag, and a GitHub release with `nek.tgz`, which is then
+published to npm as `nekocli`. Versions are not committed. Do not publish or tag by hand.
 
 | Commit | Release |
 | --- | --- |
@@ -73,5 +73,5 @@ Use the same format for the title of a squash-merged pull request. The checks ru
 ends of the supported Node.js range; the job for the newest Pi may fail, as an early
 warning.
 
-Publishing uses npm trusted publishing from `check.yml` in the `npm` environment, so there
-is no npm token to store. That environment should deploy only from `main`.
+Both packages use npm trusted publishing from `check.yml` in the `npm` environment, so
+there is no npm token to store. That environment should deploy only from `main`.
