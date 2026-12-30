@@ -72,7 +72,7 @@ describe("the default shape", () => {
       expect(result?.role === "toolResult" && result.isError).toBe(false);
       const text = JSON.stringify(result);
       expect(text, "the model's shell could not find nek or nekocli").not.toContain("command not found");
-      expect(text.split("nekocli <command>")).toHaveLength(3);
+      expect(text.split("nek <command>")).toHaveLength(3);
       // Every command the prompt advertises is in the help it just received.
       for (const command of COMMAND_NAMES) {
         expect(text).toContain(`  ${command} `);
@@ -105,11 +105,11 @@ describe("the default shape", () => {
     } finally { await fixture.cleanup(); }
   });
 
-  test("the six tool shape is one setting away", async () => {
-    const fixture = await createSdkFixture({ useDefaultSystemPrompt: true, sixTools: true });
+  test("turning nek off leaves Pi's own tools and prompt", async () => {
+    const fixture = await createSdkFixture({ useDefaultSystemPrompt: true, withoutNek: true });
     try {
       expect(fixture.session.getActiveToolNames().sort())
-        .toEqual(["bash", "edit", "find", "grep", "read", "write"]);
+        .toEqual(["bash", "edit", "read", "write"]);
       expect(fixture.session.systemPrompt).not.toContain("nekocli");
       expect(fixture.errors).toEqual([]);
     } finally { await fixture.cleanup(); }
@@ -159,14 +159,14 @@ describe("the default shape", () => {
     } finally { await rm(root, { recursive: true, force: true }); }
   });
 
-  test("falls back to the six tools rather than a prompt that cannot work", async () => {
+  test("keeps Pi's tools rather than a prompt that cannot work", async () => {
     // What a clone before `bun run build` looks like. The shape must not ship
     // a prompt whose every instruction returns "command not found", which is
     // what an unreachable `nek` would have produced in the bench image.
     const fixture = await createSdkFixture({ useDefaultSystemPrompt: true, brokenLauncher: true });
     try {
       expect(fixture.session.getActiveToolNames().sort())
-        .toEqual(["bash", "edit", "find", "grep", "read", "write"]);
+        .toEqual(["bash", "edit", "read", "write"]);
       fixture.setResponses([context => {
         const prompt = getCurrentSystemPrompt(context.messages);
         // The claim and the tools have to agree, in both directions.

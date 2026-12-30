@@ -34,6 +34,9 @@ test("the npm archive includes built launchers and excludes development and loca
     "bin/nekopi.mjs", "bin/nekocli.mjs", "dist/cli.js", "dist/cli-main.js", "dist/index.js", "dist/nekocli.js", "dist/dashboard-server.js", "dist/dashboard/index.html", "src/index.ts"]) {
     expect(paths).toContain(path);
   }
+  const { bin } = JSON.parse(await readFile(join(cwd, "package.json"), "utf8")) as { bin: Record<string, string> };
+  expect(Object.keys(bin).sort()).toEqual(["nek", "nekocli", "nekopi"]);
+  for (const target of Object.values(bin)) expect(paths).toContain(target);
   expect(paths.some(path => /^(?:\.git|\.github|\.nekopi|\.pi|node_modules|bench|tests)\//u.test(path))).toBe(false);
   expect(paths).not.toContain(".npmrc");
   expect(paths).not.toContain(".env");

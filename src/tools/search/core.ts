@@ -1,7 +1,6 @@
 import { isUtf8 } from "node:buffer";
 import { spawn } from "node:child_process";
 import { resolve } from "node:path";
-import type { GrepToolInput } from "@earendil-works/pi-coding-agent";
 import { resolveRipgrep } from "./ripgrep.ts";
 import { searchFiles, searchResultPath, type FileSearchDetails } from "./files.ts";
 import { quotedSearchErrors } from "./errors.ts";
@@ -12,15 +11,18 @@ const COUNT_CEILING = 5_000;
 /** Files named in a truncation notice, enough to narrow to without a dump. */
 const FILES_SHOWN = 5;
 
-
 export type { FileSearchDetails } from "./files.ts";
-export type SearchInput = Omit<GrepToolInput, "glob" | "path"> & {
+export interface SearchInput {
+  pattern: string;
   path?: string | string[];
   glob?: string | string[];
-  outputMode?: "content" | "files";
-  maxMatchesPerFile?: number;
+  ignoreCase?: boolean;
+  literal?: boolean;
   wordRegexp?: boolean;
-};
+  context?: number;
+  limit?: number;
+  outputMode?: "content" | "files";
+}
 interface SearchResult {
   content: { type: "text"; text: string }[];
   details: SearchDetails | FileSearchDetails;
@@ -49,8 +51,6 @@ export interface SearchDetails {
   observedMatchingLines: number;
   outputTruncated: boolean;
   errors: string[];
-  maxMatchesPerFile?: number;
-  filesAtMatchLimit?: string[];
   /** Distribution beyond the display limit, for narrowing capped results. */
   matchesByFile?: Array<[string, number]>;
   /** Whether counting itself was cut short, so the distribution is partial. */
@@ -115,12 +115,12 @@ function windows(row: SourceRow): ByteRange[] {
 }
 
 /** Render one hit as `line: text`; its heading supplies the file and symbol. */
-function renderExcerpt(row: SourceRow, range: ByteRange, sampled = false): { text: string; line: string } {
+function renderExcerpt(row: SourceRow, range: ByteRange): { text: string; line: string } {
   const text = row.source.subarray(range.start, range.end).toString("utf8");
   const separator = row.kind === "match" ? ":" : "-";
   const lead = range.start > 0 ? "…" : "", trail = range.end < row.sourceBytes ? "…" : "";
   const body = row.encodingLoss || CONTROL.test(text) ? JSON.stringify(text) : `${lead}${text}${trail}`;
-  return { text, line: `  ${row.line}${separator}${sampled ? " [sample]" : ""} ${body}` };
+  return { text, line: `  ${row.line}${separator} ${body}` };
 }
 
 /** The file and symbol headings shared by a run of hits. */
@@ -137,7 +137,6 @@ function heading(path: string, label: string | undefined, previous: { path?: str
 
 function searchArgs(cwd: string, input: SearchInput, mode: string[]) {
   const args = [...mode, "--no-config", "--hidden", "--color=never", "--no-require-git"];
-  if (input.maxMatchesPerFile !== undefined) args.push("--max-count", String(input.maxMatchesPerFile));
   if (input.literal) args.push("--fixed-strings");
   if (input.ignoreCase) args.push("--ignore-case");
   if (input.wordRegexp) args.push("--word-regexp");
@@ -152,12 +151,9 @@ async function collect(cwd: string, input: SearchInput, executable: string, maxS
   const args = searchArgs(cwd, input, ["--json", "--context", String(input.context ?? 0)]);
   const limit = input.limit ?? 100;
   return new Promise<{ rows: SourceRow[]; observed: number; overflow: boolean; omittedSpans: number; complete: boolean; errors: string[];
-    maxMatchesPerFile?: number; filesAtMatchLimit?: string[];
     matchesByFile: Map<string, number>; countTruncated: boolean }>((resolveResult, reject) => {
     const child = spawn(executable, args, { cwd, stdio: ["ignore", "pipe", "pipe"] });
     const rows: SourceRow[] = [], errors: string[] = [];
-    const filesAtMatchLimit = new Set<string>();
-    const fileMatches = new Map<string, number>();
     let buffered: Buffer = Buffer.alloc(0), stderr: Buffer = Buffer.alloc(0), bytes = 0, observed = 0;
     let stopped = false, overflow = false, aborted = false, omittedSpans = 0;
     // Counting continues past the row limit so a capped result can say where
@@ -187,18 +183,12 @@ async function collect(cwd: string, input: SearchInput, executable: string, maxS
           const event = JSON.parse(buffered.subarray(0, newline).toString("utf8"));
           buffered = buffered.subarray(newline + 1);
           if (event.type === "end" && event.data.binary_offset != null) errors.push("ripgrep stopped at binary data; further matches in that file are unknown.");
-          if (event.type === "begin" && input.maxMatchesPerFile !== undefined) fileMatches.set(decodedPath(cwd, event.data.path), 0);
           if (event.type !== "match" && event.type !== "context") continue;
           if (event.type === "match") observed++;
           const data = event.data, path = decodedPath(cwd, data.path);
           if (event.type === "match") {
             matchesByFile.set(path, (matchesByFile.get(path) ?? 0) + 1);
             if (observed >= COUNT_CEILING) { countTruncated = true; stop(); break; }
-          }
-          if (event.type === "match" && input.maxMatchesPerFile !== undefined) {
-            const count = (fileMatches.get(path) ?? 0) + 1;
-            fileMatches.set(path, count);
-            if (count >= input.maxMatchesPerFile) filesAtMatchLimit.add(path);
           }
           let source = decoded(data.lines);
           if (source.at(-1) === 10) source = source.subarray(0, -1); // Retain CR and all original match offsets.
@@ -233,8 +223,7 @@ async function collect(cwd: string, input: SearchInput, executable: string, maxS
       if (!stopped && (code !== 0 && code !== 1 || buffered.length)) errors.push(stderr.toString("utf8").trim() || `ripgrep exited ${code} or returned incomplete JSON.`);
       else if (stderr.length) errors.push(stderr.toString("utf8").trim());
       resolveResult({ rows, observed, overflow, omittedSpans, matchesByFile, countTruncated,
-        complete: !stopped && errors.length === 0 && filesAtMatchLimit.size === 0, errors,
-        ...(input.maxMatchesPerFile !== undefined ? { maxMatchesPerFile: input.maxMatchesPerFile, filesAtMatchLimit: [...filesAtMatchLimit] } : {}) });
+        complete: !stopped && errors.length === 0, errors });
     });
   });
 }
@@ -247,8 +236,8 @@ function notices(details: SearchDetails, observed: number, shownLines: number): 
     const reason = details.resultOverflow ? `${observed} matching lines found, ${shownLines} shown`
       : `output limit reached, ${omitted} matching lines omitted`;
     const recovery = details.outputTruncated
-      ? "Narrow path or glob, reduce context, or use outputMode: files."
-      : "Narrow path or glob, raise limit, or use outputMode: files.";
+      ? "Narrow path or glob, reduce context, or use --files."
+      : "Narrow path or glob, raise limit, or use --files.";
     lines.push(`Incomplete: ${reason}. ${recovery}`);
     // Where to narrow to. A capped result is the first matches in traversal
     // order, so without this the model is told to narrow and has to guess.
@@ -262,9 +251,6 @@ function notices(details: SearchDetails, observed: number, shownLines: number): 
   } else if (!details.scanComplete && !details.errors.length) {
     lines.push("Incomplete: the scan stopped early; unscanned matches may exist.");
   }
-  if (details.filesAtMatchLimit?.length) {
-    lines.push(`Per-file cap ${details.maxMatchesPerFile} reached in ${details.filesAtMatchLimit.length} file(s) marked [sample]; rerun those paths uncapped for all matches.`);
-  }
   if (details.rows.some((row) => row.encodingLoss)) {
     lines.push("Invalid UTF-8 was decoded with replacement; those lines are quoted.");
   }
@@ -276,13 +262,10 @@ function notices(details: SearchDetails, observed: number, shownLines: number): 
 function pack(scan: Awaited<ReturnType<typeof collect>>, maxBytes: number, symbols?: SymbolIndex) {
   const details: SearchDetails = { rows: [], scanComplete: scan.complete, resultOverflow: scan.overflow, clippedText: false,
     omittedSpans: scan.omittedSpans, omittedContextLines: 0, omittedMatchingLines: 0, observedMatchingLines: scan.observed, outputTruncated: false, errors: scan.errors,
-    matchesByFile: [...scan.matchesByFile].sort((a, b) => b[1] - a[1]), countTruncated: scan.countTruncated,
-    ...(scan.maxMatchesPerFile !== undefined ? { maxMatchesPerFile: scan.maxMatchesPerFile, filesAtMatchLimit: scan.filesAtMatchLimit } : {}) };
+    matchesByFile: [...scan.matchesByFile].sort((a, b) => b[1] - a[1]), countTruncated: scan.countTruncated };
   const order = new Map(scan.rows.map((row, index) => [row, index]));
   const rendered: { index: number; text: string; path: string; label?: string }[] = [];
   const selected: { index: number; row: SearchRow }[] = [];
-  const sampledFiles = new Set(scan.filesAtMatchLimit ?? []);
-  const render = (row: SourceRow, range: ByteRange) => renderExcerpt(row, range, sampledFiles.has(row.path));
   // A file's heading is charged to the first of its rows, so the saved
   // repetition is spent on more matches rather than left on the table. Which
   // row carries it can shift if that one is dropped; the footer reserve covers
@@ -313,10 +296,10 @@ function pack(scan: Awaited<ReturnType<typeof collect>>, maxBytes: number, symbo
     if (row.kind === "context" && ranges[0]!.end < row.sourceBytes) {
       const whole = { start: 0, end: row.sourceBytes };
       // Matching lines have already been packed. Retain requested context when it fits.
-      if (bytes + Buffer.byteLength(render(row, whole).line) + 1 <= maxBytes - footerReserve) ranges = [whole];
+      if (bytes + Buffer.byteLength(renderExcerpt(row, whole).line) + 1 <= maxBytes - footerReserve) ranges = [whole];
     }
     for (const range of ranges) {
-      const { text, line } = render(row, range);
+      const { text, line } = renderExcerpt(row, range);
       if (append(line, row)) kept.excerpts.push({ ...range, text });
     }
     const omitted = row.matches.filter((match) => !kept.excerpts.some((span) => span.start <= match.start && span.end >= match.end)).length;
@@ -378,8 +361,7 @@ function validScope(value: unknown, maxItems = 16): boolean {
     && [...value].every(item => typeof item === "string" && item.length > 0);
 }
 
-/** Shared execution for the standalone CLI and the native tool adapter. */
-export async function search(cwd: string, args: unknown, options: SearchOptions = {}, signal?: AbortSignal, agentDir?: () => string): Promise<SearchResult> {
+export async function search(cwd: string, args: unknown, options: SearchOptions = {}, signal?: AbortSignal): Promise<SearchResult> {
   const maxBytes = options.maxOutputBytes ?? OUTPUT_LIMIT, streamBytes = options.maxStreamBytes ?? STREAM_LIMIT;
   if (!Number.isSafeInteger(maxBytes) || maxBytes < 1024 || !Number.isSafeInteger(streamBytes) || streamBytes < 1) throw new Error("Invalid search byte limits.");
   const input = args as SearchInput;
@@ -387,14 +369,12 @@ export async function search(cwd: string, args: unknown, options: SearchOptions 
     || !validScope(input.path, SEARCH_PATH_LIMIT) || !validScope(input.glob)
     || !Number.isSafeInteger(input.limit ?? 100) || (input.limit ?? 100) < 1 || (input.limit ?? 100) > 1000
     || !Number.isSafeInteger(input.context ?? 0) || (input.context ?? 0) < 0 || (input.context ?? 0) > 20
-    || input.maxMatchesPerFile !== undefined && (!Number.isSafeInteger(input.maxMatchesPerFile) || input.maxMatchesPerFile < 1 || input.maxMatchesPerFile > 1000)
     || input.outputMode !== undefined && !["content", "files"].includes(input.outputMode)) throw new Error("Invalid search parameters or input exceeds 64 KiB.");
-  if (input.outputMode === "files" && input.maxMatchesPerFile !== undefined) throw new Error("maxMatchesPerFile applies to content mode only; files mode already returns unique paths.");
   const request = { ...input, ...(Array.isArray(input.glob) ? { glob: [...input.glob] } : {}),
     ...(Array.isArray(input.path) ? { path: [...input.path] } : {}) };
   const sessionCwd = cwd;
   signal?.throwIfAborted();
-  const executable = options.executable ?? await resolveRipgrep(agentDir?.(), undefined, sessionCwd);
+  const executable = options.executable ?? await resolveRipgrep(undefined, undefined, sessionCwd);
   signal?.throwIfAborted();
   if (request.outputMode === "files") return searchFiles(sessionCwd, executable,
     searchArgs(sessionCwd, request, ["--files-with-matches", "--null"]), request.limit ?? 100,

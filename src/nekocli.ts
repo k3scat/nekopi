@@ -1,22 +1,30 @@
 /** Source operations exposed through one shell command. */
 import { constants } from "node:fs";
-import { access, writeFile, mkdir, readFile, realpath, stat, lstat, open } from "node:fs/promises";
+import { mkdir, readFile, realpath, stat, lstat, open } from "node:fs/promises";
 import { dirname, isAbsolute, relative, resolve } from "node:path";
+import manifest from "../package.json";
+import { AGENT_GUIDE } from "./prompt.ts";
 import { COMMANDS, COMMAND_NAMES, usage, type Command } from "./tools/commands.ts";
 import { applyPatch } from "./tools/patch.ts";
+import { applyBlocks, BLOCK_FORMAT, hasBlocks } from "./tools/edit/blocks.ts";
 import { findFiles } from "./tools/find/core.ts";
 import { search, SEARCH_PATH_LIMIT } from "./tools/search/core.ts";
 import { declarationsOf, describeDeclarations } from "./tools/read/declarations.ts";
-import { cliRangeLimits } from "./tools/read/cli-budget.ts";
-import { cliText as cliReadText, readSmallText, readTextSelection } from "./tools/read/cli-text.ts";
-import { imageReadMarker } from "./tools/bash/image-bridge.ts";
-import { inside, resolveInside } from "./tools/workspace-path.ts";
+import { alreadyPrinted, cliMaxBytes, cliRangeLimits, linesIn, shellQuote } from "./tools/read/cli-budget.ts";
+import { formatRanges, sourceRanges } from "./tools/read/range-output.ts";
+import { symbolRanges } from "./tools/read/symbol-range.ts";
+import { loadFile, showFile } from "./tools/read/text.ts";
+import { imageText } from "./tools/bash/image-bridge.ts";
+import { inside, resolveInside, workspaceRelative } from "./tools/workspace-path.ts";
 
 export { envelopeFiles } from "./tools/patch.ts";
 
 const TIMEOUT_MS = 120_000;
 
 const USAGE = usage();
+/** Less room than this shows too little to be worth cutting a result for. */
+const MIN_ROOM = 4_000;
+const MAX_RESULTS = 1000;
 
 interface Result { text: string; failed?: boolean }
 
@@ -108,14 +116,27 @@ async function readStdin(): Promise<string> {
   return Buffer.concat(chunks).toString("utf8");
 }
 
-/** Preserve valid search roots while reporting missing ones. */
-async function missingPaths(cwd: string, paths: readonly string[]): Promise<string[]> {
-  const missing: string[] = [];
+/** Preserve valid search roots while describing missing ones. */
+async function searchRoots(cwd: string, paths: readonly string[]): Promise<{ existing: string[]; missing?: string }> {
+  const existing: string[] = [], absent: string[] = [];
   for (const path of paths) {
-    const at = resolve(cwd, path);
-    if (!(await stat(at).catch(() => undefined))) missing.push(path);
+    (await stat(resolve(cwd, path)).catch(() => undefined) ? existing : absent).push(path);
   }
-  return missing;
+  if (!absent.length) return { existing };
+  const near = (await Promise.all(absent.slice(0, 4).map(path => nearestPaths(cwd, path)))).flat();
+  const text = `no such path: ${absent.slice(0, 4).join(", ")}`
+    + (absent.length > 4 ? `, and ${absent.length - 4} more` : "") + "."
+    + (near.length ? ` Did you mean ${[...new Set(near)].slice(0, 4).join(", ")}?` : "");
+  const encoded = Buffer.from(text);
+  const missing = encoded.length > 900 ? `${encoded.subarray(0, 850).toString("utf8")}… (path list clipped)` : text;
+  if (!existing.length) throw new Error(missing);
+  return { existing, missing };
+}
+
+/** Invalid regexes are mostly code with a stray bracket, so take brackets literally and keep `|` and `.*`. */
+function literalBrackets(pattern: string): string {
+  return pattern.replace(/\\.|\[\[\]|\(\?|[()[\]{}]/gu, found => found.startsWith("\\") ? found
+    : found === "[[]" ? "\\[" : found.replace(/./gu, "\\$&"));
 }
 
 /** How long a redirect on a failed call may take. */
@@ -131,12 +152,20 @@ async function nearestPaths(cwd: string, path: string): Promise<string[]> {
   } catch { return []; }
 }
 
+async function withNearestPaths(cwd: string, path: string, message: string): Promise<string> {
+  const near = await nearestPaths(cwd, path);
+  return near.length ? `${message}\nFiles with that name: ${near.join(", ")}` : message;
+}
+
 export async function runNekocli(argv: string[], cwd = process.cwd(),
   stdin: () => Promise<string> = readStdin): Promise<Result> {
   const named = argv[0];
-  const prefixed = (text: string) =>
-    !named || !COMMAND_NAMES.includes(named) || text.startsWith(`${named}: `)
-      || text.startsWith(`${named} `) ? text : `${named}: ${text}`;
+  const prefixed = (text: string) => {
+    if (!named || !COMMAND_NAMES.includes(named) || text.startsWith(`${named}: `) || text.startsWith(`${named} `)) return text;
+    // Partial hits come before the reason, and a prefix there would read as part of a path.
+    const reason = Math.max(0, text.search(/^(?:Incomplete|Search error): /mu));
+    return `${text.slice(0, reason)}${named}: ${text.slice(reason)}`;
+  };
   try {
     const result = await dispatch(argv, cwd, stdin);
     // Returned failures need the same command prefix as thrown errors.
@@ -149,127 +178,146 @@ export async function runNekocli(argv: string[], cwd = process.cwd(),
   }
 }
 
+/** Read whole files under one output cap. A file that does not fit beside the others is named. */
+async function readFiles(cwd: string, paths: string[], options: string[]): Promise<Result> {
+  const shown: string[] = [], left: string[] = [], missed: string[] = [];
+  let room = cliMaxBytes() - Buffer.byteLength(paths.map(shellQuote).join(" ")) - 100;
+  for (const path of paths) {
+    let text: string;
+    try { text = (await dispatch(["read", ...options, "--", path], cwd, async () => "")).text.trimEnd(); }
+    catch (error) { missed.push(error instanceof Error ? error.message : String(error)); continue; }
+    if (text.startsWith("data:image/")) { missed.push(`${path} is an image; read it alone`); continue; }
+    const bytes = Buffer.byteLength(text) + 2;
+    if (shown.length && bytes > room) { left.push(shellQuote(path)); continue; }
+    shown.push(text);
+    room -= bytes;
+  }
+  if (left.length) shown.push(`[Output limit: ${left.length} file(s) not shown. Run nek read ${[...options, ...left].join(" ")}]`);
+  if (missed.length) shown.push(`Incomplete: ${missed.join("\n")}`);
+  return { text: shown.join("\n\n"), ...(missed.length ? { failed: true } : {}) };
+}
+
 async function dispatch(argv: string[], cwd: string,
   stdin: () => Promise<string>): Promise<Result> {
   const rest = [...argv];
   const command = rest.shift();
-  if (!command || command === "--help" || command === "-h" || command === "help") return { text: USAGE };
+  const asksHelp = (argument?: string) => argument === "--help" || argument === "-h";
+  if (!command || command === "help" || asksHelp(command) || asksHelp(rest[0])) return { text: USAGE };
+  if (command === "--version") return { text: manifest.version };
+  if (command === "--guide") return { text: AGENT_GUIDE };
   const { value, values, present, count } = flags(rest, command);
+  if (["grep", "find", "read"].includes(command) && cliMaxBytes() < MIN_ROOM) {
+    return { text: `[Output limit: this Bash call is full, so nek ${argv.join(" ").slice(0, 300)} did not run. Give it its own call.]` };
+  }
+  // Both searches return 100 results unless told otherwise.
+  const results = () => Math.min(count("limit") ?? 100, MAX_RESULTS);
+  const stopped = () => (count("limit") ?? 0) > MAX_RESULTS ? `\n--limit stops at ${MAX_RESULTS}.` : "";
 
   if (command === "grep") {
-    const globs = values("glob", "-g"), limit = count("limit");
+    const globs = values("glob", "-g"), limit = results();
     // ripgrep habits: -n is already the output format, and -A/-B/-C widen to symmetric context.
     const around = ["-C", "-A", "-B"].flatMap(short => values("", short)).map(text => {
       const lines = Number(text);
       if (!Number.isSafeInteger(lines) || lines < 0) throw new Error("grep: -A, -B and -C take a whole number");
       return lines;
     });
-    const context = around.length ? Math.max(count("context") ?? 0, ...around) : count("context");
+    const asked = around.length ? Math.max(count("context") ?? 0, ...around) : count("context");
+    const context = asked === undefined ? undefined : Math.min(asked, 20);
     const files = present("files", "l"), ignoreCase = present("i", "ignore-case");
     const fixed = present("F", "fixed"), word = present("w");
     const patterns = values("regexp", "-e");
     if (patterns.length > 1) throw new Error("grep takes one pattern; combine alternatives as 'a|b'");
     const [pattern, ...paths] = patterns.length ? [patterns[0]!, ...rest] : rest;
-    if (!pattern) throw new Error("grep needs a pattern. nekocli --help");
-    if (context !== undefined && context > 20) throw new Error("grep: --context accepts 0-20 lines");
+    if (!pattern) throw new Error("grep needs a pattern. nek --help");
     if (paths.length > SEARCH_PATH_LIMIT) {
       throw new Error(`too many paths (${paths.length}; maximum ${SEARCH_PATH_LIMIT}). Search a parent directory with --glob, or split the call.`);
     }
     if (Buffer.byteLength(JSON.stringify({ pattern, paths, globs })) > 64 * 1024) {
       throw new Error("search input exceeds 64 KiB. Narrow the paths or pattern.");
     }
-    const absent = await missingPaths(cwd, paths);
-    const near = absent.length ? (await Promise.all(absent.slice(0, 4).map(path => nearestPaths(cwd, path)))).flat() : [];
-    const missingText = absent.length ? `no such path: ${absent.slice(0, 4).join(", ")}`
-      + (absent.length > 4 ? `, and ${absent.length - 4} more` : "") + "."
-      + (near.length ? ` Did you mean ${[...new Set(near)].slice(0, 4).join(", ")}?` : "") : "";
-    const encoded = Buffer.from(missingText);
-    const missing = encoded.length > 900 ? `${encoded.subarray(0, 850).toString("utf8")}… (path list clipped)` : missingText;
-    const existing = paths.filter(path => !absent.includes(path));
-    if (absent.length && !existing.length) throw new Error(missing);
-    // Reserve space for the incomplete-scope notice without relaxing the
-    // search tool's 50 KiB output cap.
-    const result = await search(cwd, {
-      pattern,
+    const { existing, missing } = await searchRoots(cwd, paths);
+    const scan = (regex: string) => search(cwd, {
+      pattern: regex,
       ...(existing.length ? { path: existing.length === 1 ? existing[0] : existing } : {}),
       ...(globs.length ? { glob: globs.length === 1 ? globs[0]! : globs } : {}),
       ...(context === undefined ? {} : { context }),
-      ...(limit === undefined ? {} : { limit }),
+      limit,
       ...(files ? { outputMode: "files" as const } : {}), ...(ignoreCase ? { ignoreCase: true } : {}),
       ...(fixed ? { literal: true } : {}), ...(word ? { wordRegexp: true } : {}),
-    }, absent.length ? { maxOutputBytes: 49 * 1024 } : {}, AbortSignal.timeout(TIMEOUT_MS));
-    let text = textOf(result).replace(
-      /(^Incomplete: [^\n]*), or use outputMode: files\.$/mu,
-      "$1, or use --files.");
-    if (result.isError && !fixed && result.details.errors.some(error => error.includes("regex parse error"))) {
-      text += "\nUse -F or --fixed for literal text; otherwise escape regex punctuation.";
+    }, { maxOutputBytes: cliMaxBytes() }, AbortSignal.timeout(TIMEOUT_MS));
+    let result = await scan(pattern), note = "";
+    const invalid = !fixed && result.isError && result.details.errors.some(error => error.includes("regex parse error"));
+    const repaired = invalid ? literalBrackets(pattern) : pattern;
+    if (repaired !== pattern) {
+      const retried = await scan(repaired);
+      if (!retried.isError) {
+        result = retried;
+        note = `Invalid regex, so brackets were taken literally: ${repaired.slice(0, 200)}\n`;
+      }
     }
-    if (absent.length) {
+    let text = note + textOf(result);
+    if (invalid && !note) text += "\nUse -F or --fixed for literal text; otherwise escape regex punctuation.";
+    if (!fixed && pattern.includes("\\|") && /^No match/mu.test(text)) {
+      text += "\n\\| matches a literal pipe here. For alternatives, use a|b.";
+    }
+    text += stopped();
+    if (asked !== context) text += "\n--context stops at 20 lines. Use read --lines for more.";
+    if (missing) {
       text = text.replace(/^No matches found\.$/mu, "No matches found in existing paths.");
       text += `\nIncomplete: ${missing}`;
     }
     // A search that could not run must stop a chained command.
-    return result.isError || absent.length ? { text, failed: true } : { text };
+    return result.isError || missing ? { text, failed: true } : { text };
   }
 
   if (command === "find") {
-    const limit = count("limit");
-    positionals(command, rest, 2);
-    const [pattern, path] = rest;
-    if (!pattern) throw new Error("find needs a glob. nekocli --help");
-    const gone = await missingPaths(cwd, path ? [path] : []);
-    if (gone.length) {
-      const near = await nearestPaths(cwd, gone[0]!);
-      throw new Error(`no such path: ${gone[0]}.`
-        + (near.length ? ` Did you mean ${near.slice(0, 4).join(", ")}?` : ""));
+    const limit = results();
+    const [pattern, ...paths] = rest;
+    if (!pattern) throw new Error("find needs a glob. nek --help");
+    const { existing, missing } = await searchRoots(cwd, paths);
+    for (const path of existing) {
+      // An unquoted glob arrives as file names, and its first match would be read as the pattern.
+      if ((await stat(resolve(cwd, path))).isFile()) {
+        throw new Error(`${path} is a file. find takes a quoted glob, then directories: nek find '*.ts' src`);
+      }
     }
     const result = await findFiles(cwd,
-      { pattern, ...(path ? { path } : {}), ...(limit === undefined ? {} : { limit }) },
-      {}, AbortSignal.timeout(TIMEOUT_MS));
-    return result.isError ? { text: textOf(result), failed: true } : { text: textOf(result) };
+      { pattern, ...(existing.length ? { path: existing } : {}), limit },
+      { maxOutputBytes: cliMaxBytes() }, AbortSignal.timeout(TIMEOUT_MS));
+    const text = textOf(result) + stopped() + (missing ? `\nIncomplete: ${missing}` : "");
+    return result.isError || missing ? { text, failed: true } : { text };
   }
 
   if (command === "read") {
-    const lines = value("lines"), symbol = value("symbol"), limit = count("limit");
-    positionals(command, rest, 1);
-    const [path] = rest;
+    const lines = value("lines"), symbol = value("symbol"), limit = count("limit"), numbered = present("n");
+    if (rest.length > 1) {
+      if (lines !== undefined || symbol !== undefined) throw new Error("--lines and --symbol take one file");
+      return readFiles(cwd, rest, [...(limit === undefined ? [] : ["--limit", String(limit)]), ...(numbered ? ["-n"] : [])]);
+    }
     if (lines !== undefined && symbol !== undefined) {
       throw new Error("--lines and --symbol select source differently; use one of them");
     }
+    let path = rest[0] && workspaceRelative(cwd, rest[0]), prefix = "";
     if (!path && symbol !== undefined) {
       const found = await declarationsOf(cwd, symbol, AbortSignal.timeout(TIMEOUT_MS));
       if (found.declared.length !== 1 || found.incomplete) return { text: describeDeclarations(symbol, found),
         ...(found.failed ? { failed: true } : {}) };
-      const only = found.declared[0]!;
-      const prefix = `${describeDeclarations(symbol, found)}\n\n`;
-      const input = { path: only.path, symbol };
-      const result = await readTextSelection(cwd, input, prefix)
-        ?? await (await import("./tools/read.ts")).readSelection(cwd, {}, cliRangeLimits(only.path, prefix))(
-          input, AbortSignal.timeout(TIMEOUT_MS), { cwd });
-      return { text: await cliReadText(result, only.path, prefix) };
+      path = found.declared[0]!.path;
+      prefix = `${describeDeclarations(symbol, found)}\n\n`;
     }
-    if (!path) throw new Error("read needs a file, or --symbol with a name. nekocli --help");
+    if (!path) throw new Error("read needs a file, or --symbol with a name. nek --help");
     try {
-      if (lines !== undefined || symbol !== undefined) {
-        const input = { path,
-          ...(symbol === undefined ? {} : { symbol }), ...(lines === undefined ? {} : { ranges: spans(lines) }),
-        };
-        const result = await readTextSelection(cwd, input)
-          ?? await (await import("./tools/read.ts")).readSelection(cwd, {}, cliRangeLimits(path))(
-            input, AbortSignal.timeout(TIMEOUT_MS), { cwd });
-        return { text: await cliReadText(result, path) };
+      const wanted = lines === undefined ? undefined : sourceRanges(spans(lines));
+      const file = await loadFile(cwd, path);
+      if (file.image) {
+        if (wanted || symbol !== undefined) throw new Error(`${path} is an image; read it without --lines or --symbol`);
+        if (alreadyPrinted()) throw new Error(`${path} is an image, which needs a Bash call that prints nothing else`);
+        return { text: await imageText(cwd, path, file.image, file.buffer) };
       }
-      if (limit === undefined) {
-        const small = await readSmallText(cwd, path);
-        if (small) return { text: await cliReadText(small, path) };
-      }
-      const { createReadBufferTool } = await import("./tools/read.ts");
-      const result = await createReadBufferTool(cwd).execute("nekocli",
-        { path, lineNumbers: true, ...(limit === undefined ? {} : { limit }) } as never,
-        AbortSignal.timeout(TIMEOUT_MS), () => {}, { cwd } as never);
-      const body = await cliReadText(result, path);
-      const bridge = await imageReadMarker(result);
-      return { text: [body, bridge.note, bridge.marker].filter(Boolean).join("\n") };
+      if (symbol !== undefined && !await resolveInside(cwd, path)) throw new Error("--symbol needs a file inside the workspace");
+      const ranges = symbol === undefined ? wanted : await symbolRanges(file.path, symbol, file.buffer.toString("utf8"));
+      return { text: ranges ? prefix + formatRanges(file, ranges, { ...cliRangeLimits(path, prefix), numbered })
+        : await showFile(file, { ...(limit === undefined ? {} : { limit }), numbered }) };
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
       const miss = /No symbol "([^"]+)" in /u.exec(message);
@@ -283,10 +331,8 @@ async function dispatch(argv: string[], cwd: string,
           throw new Error(`${message}\n${describeDeclarations(miss[1]!, found)}`, { cause: error });
         }
       }
-      if (!/ENOENT|no such file/u.test(message)) throw error;
-      const near = await nearestPaths(cwd, path);
-      if (!near.length) throw error;
-      throw new Error(`${message}\nFiles with that name: ${near.join(", ")}`, { cause: error });
+      if (!message.startsWith("ENOENT: no such file")) throw error;
+      throw new Error(await withNearestPaths(cwd, path, message), { cause: error });
     }
   }
 
@@ -298,46 +344,39 @@ async function dispatch(argv: string[], cwd: string,
 
   if (command === "edit") {
     positionals(command, rest, 1);
-    const [path] = rest;
-    if (!path) throw new Error("edit needs a file, and a JSON array on stdin. nekocli --help");
-    const piped = (await stdin()).trim();
-
-    if (!piped) throw new Error("edit reads [{\"oldText\": \"...\", \"newText\": \"...\"}] on stdin");
-    let parsed: unknown;
-    try { parsed = JSON.parse(piped); }
-    catch { throw new Error("edit could not parse its stdin as JSON. Use patch for a unified diff"); }
-    const edits = Array.isArray(parsed) ? parsed : [parsed];
-    if (!await resolveInside(cwd, path)) {
-      throw new Error("edit needs a workspace-relative path to a file inside the workspace");
+    const path = rest[0] && workspaceRelative(cwd, rest[0]);
+    if (!path) throw new Error("edit needs a file, and SEARCH/REPLACE blocks on stdin. nek --help");
+    const piped = await stdin();
+    if (!piped.trim()) throw new Error(`edit reads blocks on stdin:\n${BLOCK_FORMAT}`);
+    const file = await resolveInside(cwd, path);
+    if (!file) {
+      const target = resolve(cwd, path);
+      if (!isAbsolute(path) && inside(resolve(cwd), target) && !await lstat(target).catch(() => undefined)) {
+        throw new Error(await withNearestPaths(cwd, path, `ENOENT: no such file: ${path}`));
+      }
+      throw new Error("edit needs a path to a file inside the workspace");
     }
-    const absolute = resolve(cwd, path);
-    const { createEditRecoveryTool } = await import("./tools/edit.ts");
-    const tool = createEditRecoveryTool(cwd, {
-      access(actual) {
-        // Native edit expands ~ and, before Pi 1.11, @ and Unicode spaces. Never validate one path
-        // and then let that expansion mutate a different file.
-        if (actual !== absolute) throw new Error("edit needs a literal path inside the workspace");
-        return access(actual, constants.R_OK | constants.W_OK);
-      },
-      readFile: path => readFile(path),
-      writeFile: (path, text) => writeFile(path, text, "utf8"),
-    });
-    return { text: textOf(await tool.execute("nekocli", { path, edits } as never,
-      AbortSignal.timeout(TIMEOUT_MS), () => {}, { cwd } as never)) };
+    if (!hasBlocks(piped)) throw new Error(`edit takes blocks on stdin; use patch for a unified diff:\n${BLOCK_FORMAT}`);
+    return applyBlocks(file, piped);
   }
 
   if (command === "write") {
     positionals(command, rest, 1);
-    const [path] = rest;
-    if (!path) throw new Error("write needs a file, and its contents on stdin. nekocli --help");
+    const path = rest[0] && workspaceRelative(cwd, rest[0]);
+    if (!path) throw new Error("write needs a file, and its contents on stdin. nek --help");
     // `resolveInside` resolves symlinks, which a file being created does not
     // have yet, so the containment check is on the resolved parent instead.
     const root = await realpath(resolve(cwd));
     const target = resolve(root, path);
     if (isAbsolute(path) || !inside(root, target)) {
-      throw new Error("write needs a workspace-relative path inside the workspace");
+      throw new Error("write needs a path inside the workspace");
     }
     const contents = await stdin();
+    // A producer that failed upstream pipes nothing; do not let it erase the file.
+    const current = await stat(target).catch(() => undefined);
+    if (!contents && current?.isFile() && current.size) {
+      throw new Error(`write got empty stdin, so ${path} was left unchanged. To empty it on purpose: : > ${path}`);
+    }
     let existing = dirname(target);
     while (!(await lstat(existing).catch(() => undefined))) existing = dirname(existing);
     if (!inside(root, await realpath(existing))) {
@@ -346,12 +385,15 @@ async function dispatch(argv: string[], cwd: string,
     await mkdir(dirname(target), { recursive: true });
     const parent = await realpath(dirname(target));
     if (!inside(root, parent)) throw new Error("write needs a path inside the workspace");
+    const before = current?.isFile() ? await readFile(target, "utf8") : undefined;
     // O_NOFOLLOW also covers a symlink substituted after the parent check.
     const handle = await open(target,
       constants.O_WRONLY | constants.O_CREAT | constants.O_TRUNC | constants.O_NOFOLLOW, 0o644);
     try { await handle.writeFile(contents, "utf8"); }
     finally { await handle.close(); }
-    return { text: `Wrote ${relative(root, target)} (${Buffer.byteLength(contents)} bytes)` };
+    const count = linesIn(contents), size = `${count} line${count === 1 ? "" : "s"}`;
+    return { text: before === undefined ? `Created ${relative(root, target)} (${size})`
+      : `Replaced ${relative(root, target)} (${size}, was ${linesIn(before)})` };
   }
 
   throw new Error(`unknown command ${JSON.stringify(command)}. Commands: ${COMMAND_NAMES.join(", ")}`);

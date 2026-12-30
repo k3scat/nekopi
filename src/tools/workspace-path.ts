@@ -1,10 +1,27 @@
+import { realpathSync } from "node:fs";
 import { realpath } from "node:fs/promises";
-import { isAbsolute, relative, resolve, sep } from "node:path";
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 
 /** Whether `path` stays within `root`. Both are resolved paths. */
 export function inside(root: string, path: string): boolean {
   const rel = relative(root, path);
   return rel !== ".." && !rel.startsWith(`..${sep}`) && !isAbsolute(rel);
+}
+
+/**
+ * Shorten an absolute path inside the workspace to a relative one. Others are returned unchanged.
+ *
+ * Only the parent is resolved, so a symlink stays visible to callers that refuse one.
+ */
+export function workspaceRelative(cwd: string, path: string): string {
+  if (!isAbsolute(path)) return path;
+  try {
+    const root = realpathSync(cwd);
+    let parent = dirname(path);
+    try { parent = realpathSync(parent); } catch { /* A parent still to be created is taken as written. */ }
+    const full = join(parent, basename(path));
+    return inside(root, full) ? relative(root, full) || "." : path;
+  } catch { return path; }
 }
 
 interface WorkspaceFile {

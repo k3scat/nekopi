@@ -1,31 +1,25 @@
 import { isUtf8 } from "node:buffer";
 
-export interface SourceRange { start: number; end: number }
-export interface RangeOutputLimits {
-  maxBytes?: number;
-  maxLines?: number;
-  continuation?: (start: number, end: number) => string;
+export interface SourceRange {
+  start: number;
+  end: number;
+  /** Printed after the lines: what a shortened selection leaves out. */
+  rest?: string;
 }
-export interface RangeReadDetails {
-  rangeRead: {
-    path: string;
-    totalSourceLines: number;
-    requestedRanges: SourceRange[];
-    ranges: (SourceRange & {
-      availableEnd: number | null;
-      returnedEnd: number | null;
-      sourceLinesReturned: number;
-      sourceLinesOmitted: number;
-      complete: boolean;
-    })[];
-    sourceLinesReturned: number;
-    sourceLinesOmitted: number;
-    unrequestedSourceLines: number;
-    outputBytes: number;
-    truncated: boolean;
-    complete: boolean;
-    encodingLoss: boolean;
-  };
+/** How much of a line that cannot fit any output is shown instead. */
+const CLIPPED_CHARS = 2_000;
+export interface RangeOutputLimits {
+  maxBytes: number;
+  maxLines: number;
+  numbered?: boolean;
+  continuation: (start: number, end: number) => string;
+}
+
+export const ENCODING_NOTE = "[Invalid UTF-8 was decoded with replacement; source line numbers follow LF separators.]";
+
+/** The start of a line too long for any output. Asking again would not make room for it. */
+export function clippedLine(number: number, line: string): string {
+  return `${line.slice(0, CLIPPED_CHARS)}\n[Line ${number} has ${line.length} characters; only its start is shown. Use nek grep to find text in it.]`;
 }
 
 /** Validate and copy before any asynchronous native operation. */
@@ -42,37 +36,34 @@ function mergeRanges(requested: SourceRange[]): SourceRange[] {
   const merged: SourceRange[] = [];
   for (const range of requested.toSorted((a, b) => a.start - b.start)) {
     const previous = merged.at(-1);
-    if (previous && range.start <= previous.end) previous.end = Math.max(previous.end, range.end);
-    else merged.push({ ...range });
+    if (previous && range.start <= previous.end) {
+      previous.end = Math.max(previous.end, range.end);
+      if (range.rest) previous.rest ??= range.rest;
+    } else merged.push({ ...range });
   }
   return merged;
 }
 
-function continuation(start: number, end: number): string {
-  return `[Output limit: source lines ${start}-${end} not returned. Continue with ranges=[{"start":${start},"end":${end}}].]`;
-}
-
 /** Format one captured snapshot; the caller owns paths, image checks and limits. */
 export function formatRanges(captured: { path: string; buffer: Buffer }, requested: SourceRange[],
-  limits: RangeOutputLimits & { maxBytes: number; maxLines: number }) {
+  limits: RangeOutputLimits): string {
   const source = captured.buffer.toString("utf8");
   const lines = source.length ? source.split("\n") : [];
   if (source.endsWith("\n")) lines.pop();
-  const total = lines.length, encodingLoss = !isUtf8(captured.buffer);
+  const total = lines.length;
   const ranges = mergeRanges(requested).map(range => ({ ...range, availableEnd: Math.min(range.end, total), rows: [] as string[], bytes: 0,
     next: undefined as { text: string; bytes: number } | undefined }));
   const available = (range: typeof ranges[number]) => Math.max(0, range.availableEnd - range.start + 1);
   const selected = ranges.reduce((sum, range) => sum + available(range), 0);
   const heading = `File ${JSON.stringify(captured.path)}\nRequested ${selected} of ${total} source lines; ${total - selected} other source lines are not requested.`;
-  const encodingNote = encodingLoss ? "\n[Invalid UTF-8 was decoded with replacement; source line numbers follow LF separators.]" : "";
-  const limitsNote = "\n[Ranges share the native line and byte limits. If one source line cannot fit, use ordinary read or grep for matching evidence.]";
+  const encodingNote = isUtf8(captured.buffer) ? "" : `\n${ENCODING_NOTE}`;
+  const limitsNote = "\n[Ranges share one output limit.]";
   const header = (range: SourceRange) => `[Requested source lines ${range.start}-${range.end}]`;
   const eofNote = (range: SourceRange) => range.end > total
     ? `[File ends at line ${total}; requested lines ${Math.max(range.start, total + 1)}-${range.end} do not exist.]` : "";
-  const continueWith = limits.continuation ?? continuation;
   // Reserve the largest possible notice for every range before allocating source evidence.
   const envelopeBytes = Buffer.byteLength(heading + encodingNote + limitsNote) + ranges.reduce((sum, range) => sum
-    + Buffer.byteLength(header(range) + eofNote(range) + continueWith(range.end, range.end) + "No source lines returned.") + 8, 0);
+    + Buffer.byteLength(header(range) + eofNote(range) + limits.continuation(range.end, range.end) + (range.rest ?? "") + "No source lines returned.") + 8, 0);
   const maxBytes = limits.maxBytes;
   const maxLines = limits.maxLines;
   if (envelopeBytes > maxBytes) throw new Error("Range read metadata exceeds the output limit. Use fewer ranges or a shorter path.");
@@ -83,7 +74,9 @@ export function formatRanges(captured: { path: string; buffer: Buffer }, request
     if (range.rows.length >= available(range)) return;
     if (!range.next) {
       const number = range.start + range.rows.length;
-      const text = `${number}: ${lines[number - 1]}\n`;
+      const line = lines[number - 1]!, label = limits.numbered ? `${number}: ` : "";
+      let text = `${label}${line}\n`;
+      if (Buffer.byteLength(text) > bodyBudget) text = `${label}${clippedLine(number, line)}\n`;
       range.next = { text, bytes: Buffer.byteLength(text) };
     }
     return range.next;
@@ -110,21 +103,9 @@ export function formatRanges(captured: { path: string; buffer: Buffer }, request
     if (!progress) break;
   }
   const sections = ranges.map(range => {
-    const notices = [range.rows.length < available(range) ? continueWith(range.start + range.rows.length, range.availableEnd) : "", eofNote(range)].filter(Boolean);
+    const notices = [range.rows.length < available(range) ? limits.continuation(range.start + range.rows.length, range.availableEnd) : "",
+      eofNote(range), range.rest].filter(Boolean);
     return `${header(range)}\n${range.rows.length ? range.rows.join("").slice(0, -1) : "No source lines returned."}${notices.length ? "\n" + notices.join("\n") : ""}`;
   });
-  const output = [heading, ...sections].join("\n\n") + (usedLines < selected ? limitsNote : "") + encodingNote;
-  const details: RangeReadDetails = { rangeRead: {
-    path: captured.path, totalSourceLines: total, requestedRanges: requested,
-    ranges: ranges.map(range => ({ start: range.start, end: range.end,
-      availableEnd: available(range) ? range.availableEnd : null,
-      returnedEnd: range.rows.length ? range.start + range.rows.length - 1 : null,
-      sourceLinesReturned: range.rows.length, sourceLinesOmitted: available(range) - range.rows.length,
-      complete: range.rows.length === range.end - range.start + 1,
-    })),
-    sourceLinesReturned: usedLines, sourceLinesOmitted: selected - usedLines, unrequestedSourceLines: total - selected,
-    outputBytes: Buffer.byteLength(output), truncated: usedLines < selected,
-    complete: ranges.every(range => range.rows.length === range.end - range.start + 1), encodingLoss,
-  } };
-  return { content: [{ type: "text" as const, text: output }], details };
+  return [heading, ...sections].join("\n\n") + (usedLines < selected ? limitsNote : "") + encodingNote;
 }

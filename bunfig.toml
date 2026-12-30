@@ -3,3 +3,4 @@
 # A failing suite that is supposed to fail teaches nothing.
 [test]
 root = "tests"
+preload = ["./tests/helpers/environment.ts"]

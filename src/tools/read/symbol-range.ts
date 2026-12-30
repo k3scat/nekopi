@@ -1,9 +1,12 @@
-import { readFile } from "node:fs/promises";
 import { isParsed, parseSource } from "../syntax/parser.ts";
 import { findSymbol, outlineOf, type Symbol } from "../syntax/symbols.ts";
-import type { SourceRange } from "./ranges.ts";
+import { nextSpan, shellQuote } from "./cli-budget.ts";
+import type { SourceRange } from "./range-output.ts";
+import { mapOf, UNBOUNDED_LINES } from "./structure.ts";
 
 const MAX_LISTED = 24;
+/** Well above the preview's own length, so that a preview always leaves out enough to matter. */
+const LONG_SYMBOL_LINES = 300;
 
 /** Names by increasing depth, so the shallow ones a miss usually meant come first. */
 function declaredNames(symbols: readonly Symbol[]): string[] {
@@ -82,6 +85,16 @@ function labelledSymbol(symbols: readonly Symbol[], query: string, language: str
   return matches.length === 1 ? matches : [];
 }
 
+/** Asking by name says nothing about size, so a long symbol returns its start and a map of the rest. */
+function rangeOf({ kind, name, startLine: start, endLine, children }: Symbol, path: string, mapped: boolean): SourceRange {
+  const lines = endLine - start + 1, next = start + UNBOUNDED_LINES;
+  if (lines <= LONG_SYMBOL_LINES) return { start, end: endLine };
+  const map = mapped ? mapOf(children.filter(child => child.endLine >= next && child.endLine > child.startLine)) : [];
+  return { start, end: next - 1, rest: [`[${kind} ${name} has ${lines} lines, ${start}-${endLine}; this is its start.`
+    + ` Continue with nek read ${shellQuote(path)} --lines ${nextSpan(next, endLine)}${map.length ? ", or read a part of it:" : "."}]`,
+    ...map].join("\n") };
+}
+
 /**
  * Resolve a symbol name to the source range that declares it.
  *
@@ -90,10 +103,9 @@ function labelledSymbol(symbols: readonly Symbol[], query: string, language: str
  * the right one. An ambiguous name returns every candidate range rather than
  * choosing one.
  */
-export async function symbolRanges(absolutePath: string, displayPath: string, query: string, source?: string): Promise<SourceRange[]> {
+export async function symbolRanges(displayPath: string, query: string, source: string): Promise<SourceRange[]> {
   if (!query.trim() || query.length > 256) throw new Error("symbol must be a nonblank name of at most 256 characters.");
-  const text = source ?? await readFile(absolutePath, "utf8");
-  const parsed = await parseSource(displayPath, text);
+  const parsed = await parseSource(displayPath, source);
   if (!isParsed(parsed)) throw new Error(`Cannot resolve a symbol in ${displayPath}: ${parsed.detail}`);
   let symbols: Symbol[];
   try {
@@ -118,5 +130,5 @@ export async function symbolRanges(absolutePath: string, displayPath: string, qu
       + ` Declared: ${listed}${ordered.length > MAX_LISTED ? `, and ${ordered.length - MAX_LISTED} more` : ""}.`);
   }
   // Several declarations can share a name through overloads or separate scopes.
-  return matches.slice(0, 16).map(symbol => ({ start: symbol.startLine, end: symbol.endLine }));
+  return matches.slice(0, 16).map(symbol => rangeOf(symbol, displayPath, matches.length === 1));
 }

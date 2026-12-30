@@ -1,8 +1,5 @@
 import { getAgentDir, getPackageDir, type BeforeAgentStartEvent, type ExtensionAPI, type ExtensionContext, type ExtensionFactory } from "@earendil-works/pi-coding-agent";
 import { loadConfig, type LoadedConfig } from "./config.ts";
-import { createSourceTools } from "./source-tools.ts";
-import { createEditRecoveryTool } from "./tools/edit.ts";
-import { createReadBufferTool } from "./tools/read.ts";
 import { disposeSyntax } from "./tools/syntax/parser.ts";
 import { nativeBashFeedback } from "./tools/bash/feedback.ts";
 import { activateImageBridge, deactivateImageBridge, imageFeedback } from "./tools/bash/image-bridge.ts";
@@ -19,7 +16,6 @@ interface SessionState {
   personas?: Promise<Personas>;
   promptOptions?: BeforeAgentStartEvent["systemPromptOptions"];
   preamble?: string;
-  configuredTools: string[];
   imageMarkers: Set<string>;
   imageBridgeActive: boolean;
   /** Effective shell mode, after launcher and tool-override checks. */
@@ -30,13 +26,12 @@ interface SessionState {
 export function createNekopiExtension(options: { agentDir?: string;
   /** Disable default completion rules for controlled SDK hosts. */
   completionGuidance?: boolean;
-  /** Override launcher detection, including tests of the native-tool fallback. */
+  /** Override launcher detection, including tests of the fallback to Pi's tools. */
   resolveLauncher?: typeof launcher } = {}): ExtensionFactory {
   return (pi: ExtensionAPI) => {
     const agentDir = options.agentDir ?? getAgentDir();
     let state: SessionState | undefined;
     let initialization: Promise<SessionState> | undefined;
-    let reloading = false;
 
     function isNativeBash(): boolean {
       const tool = pi.getAllTools().find(tool => tool.name === "bash");
@@ -52,7 +47,6 @@ export function createNekopiExtension(options: { agentDir?: string;
     function initialize(ctx: ExtensionContext): Promise<SessionState> {
       initialization ??= (async () => {
         const loaded = await loadConfig({ cwd: ctx.cwd, agentDir, trustedProject: ctx.isProjectTrusted() });
-        const configuredTools = createSourceTools(ctx.cwd).map(tool => tool.name);
         // Keep tool selection and prompt guidance in sync if the launcher is missing.
         let shell = loaded.config.nekocli.enabled;
         if (shell) {
@@ -62,12 +56,11 @@ export function createNekopiExtension(options: { agentDir?: string;
             shell = false;
             if (ctx.hasUI) {
               ctx.ui.notify("nekopi: nekocli could not be found or has not been built;"
-                + " registering the native tools instead. Run 'bun run build' in the nekopi checkout.", "warning");
+                + " using Pi's own tools instead. Run 'bun run build' in the nekopi checkout.", "warning");
             }
           }
         }
-        state = { loaded, configuredTools,
-          imageMarkers: new Set(), imageBridgeActive: false, shell };
+        state = { loaded, imageMarkers: new Set(), imageBridgeActive: false, shell };
         return state;
       })();
       return initialization;
@@ -82,56 +75,27 @@ export function createNekopiExtension(options: { agentDir?: string;
       disposeSyntax();
     }
 
-    pi.on("session_start", async (event, ctx) => {
+    pi.on("session_start", async (_event, ctx) => {
       await close();
-      reloading = event.reason === "reload";
       await initialize(ctx);
     });
-    pi.on("session_shutdown", async (event) => {
-      if (event.reason === "reload" && state) pi.appendEntry("nekopi:configured-tools", state.configuredTools);
-      await close();
-    });
+    pi.on("session_shutdown", close);
     pi.on("resources_discover", async (_event, ctx) => {
       // Pi emits this after startup handlers, when user and SDK overrides are available.
       const current = await initialize(ctx);
       const tools = new Map(pi.getAllTools().map(tool => [tool.name, tool]));
       const isNative = (name: string) => tools.get(name)?.sourceInfo.source === "builtin"
         && tools.get(name)?.sourceInfo.path === `builtin:${name}`;
-      // Registration can reactivate allowlisted tools; preserve the current selection.
-      const active = pi.getActiveTools();
-      const added: string[] = [];
-      // Shell mode requires an active, built-in Bash tool.
-      if (current.shell && (!active.includes("bash") || !isNative("bash"))) current.shell = false;
-
-      const shell = current.shell;
-      if (shell && !current.imageBridgeActive) {
+      // Without an active, built-in Bash tool, Pi keeps its own tools.
+      if (!pi.getActiveTools().includes("bash") || !isNative("bash")) current.shell = false;
+      if (!current.shell) return;
+      if (!current.imageBridgeActive) {
         activateImageBridge();
         current.imageBridgeActive = true;
       }
-      if (!shell) {
-        for (const tool of createSourceTools(ctx.cwd)) {
-          if (!isNative(tool.name)) continue;
-          pi.registerTool({ ...tool, defaultActive: false });
-          added.push(tool.name);
-        }
-        for (const tool of [createEditRecoveryTool(ctx.cwd), createReadBufferTool(ctx.cwd)]) {
-          if (isNative(tool.name)) pi.registerTool({ ...tool, defaultActive: false });
-        }
-      }
-      const previous = reloading ? ctx.sessionManager.getBranch().findLast(entry =>
-        entry.type === "custom" && entry.customType === "nekopi:configured-tools") : undefined;
-      const previousTools = previous?.type === "custom" && Array.isArray(previous.data) ? previous.data : [];
-      // Pi restores pending tools when they are registered on reload.
-      const restored = pi.getActiveTools().filter(name => !tools.has(name));
-      // Pi restores active tools on reload. Activate only our newly configured optional tools.
-      if (shell) {
-        // Everything the shell command covers is deselected, so its schema is
-        // not sent. A host that allowlisted a tool of its own keeps it.
-        const covered = new Set(["grep", "find", "read", "edit", "write", "ls"]);
-        pi.setActiveTools(pi.getActiveTools().filter(name => !covered.has(name) || !isNative(name)));
-      } else {
-        pi.setActiveTools([...new Set([...active, ...restored, ...added.filter(name => !previousTools.includes(name))])]);
-      }
+      // Everything nek covers is deselected, so its schema is not sent. A host's own tool stays.
+      const covered = new Set(["grep", "find", "read", "edit", "write", "ls"]);
+      pi.setActiveTools(pi.getActiveTools().filter(name => !covered.has(name) || !isNative(name)));
     });
 
     pi.on("before_agent_start", event => {

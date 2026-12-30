@@ -24,7 +24,7 @@ test("a real Pi Bash read keeps its heading and early source after CLI capping",
       ? result.content.flatMap(block => block.type === "text" ? [block.text] : []).join("\n") : "";
     expect(Buffer.byteLength(output)).toBeLessThanOrEqual(50 * 1024);
     expect(output).toStartWith('File "big.ts"\nSource lines 1-');
-    expect(output).toContain("1: export function step0()");
+    expect(output).toContain("\nexport function step0()");
     expect(output).toContain("Shape of big.ts");
     expect(output).not.toContain("Full output:");
     expect(fixture.errors).toEqual([]);
@@ -48,7 +48,7 @@ test("a chained Bash read keeps the first source lines and the later command res
       ? result.content.flatMap(block => block.type === "text" ? [block.text] : []).join("\n") : "";
     expect(Buffer.byteLength(output)).toBeLessThanOrEqual(50 * 1024);
     expect(output).toStartWith('File "big.ts"\nSource lines 1-');
-    expect(output).toContain("1: export function step0()");
+    expect(output).toContain("\nexport function step0()");
     expect(output).toContain("Middle output omitted. Full output:");
     expect(output).toContain("0".repeat(100));
     expect(fixture.errors).toEqual([]);
@@ -73,7 +73,7 @@ test("a chained read after a large prelude is found in the last log window", asy
       ? result.content.flatMap(block => block.type === "text" ? [block.text] : []).join("\n") : "";
     expect(Buffer.byteLength(output)).toBeLessThanOrEqual(50 * 1024);
     expect(output).toStartWith('File "big.ts"\nSource lines 1-');
-    expect(output).toContain("1: export function step0()");
+    expect(output).toContain("\nexport function step0()");
     expect(output).toContain("Middle output omitted. Full output:");
     expect(output).toContain("0".repeat(100));
     expect(fixture.errors).toEqual([]);

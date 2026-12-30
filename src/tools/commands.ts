@@ -18,14 +18,14 @@ export const COMMANDS: readonly Command[] = [
       "-F", "--fixed", "-w", "-e", "--regexp", "-n"],
     valueFlags: ["--glob", "-g", "--context", "-C", "-A", "-B", "--limit", "-e", "--regexp"],
     note: "one pattern, positional or -e/--regexp; -F/--fixed searches literal text" },
-  { name: "find", args: "<glob> [path]", flags: ["--limit"], valueFlags: ["--limit"] },
-  { name: "read", args: "[file]", flags: ["--lines", "--symbol", "--limit"],
+  { name: "find", args: "<glob> [paths...]", flags: ["--limit"], valueFlags: ["--limit"] },
+  { name: "read", args: "[files...]", flags: ["--lines", "--symbol", "--limit", "-n"],
     valueFlags: ["--lines", "--symbol", "--limit"],
-    note: "--symbol accepts grep declaration labels with a file; without a file, searches bare names" },
+    note: "-n numbers the lines; --symbol accepts grep declaration labels with a file; without a file, searches bare names" },
   { name: "patch", args: "[--check]", flags: ["--check", "-n", "--dry-run"],
     note: "unified diff on stdin; several files in one call; \"@@ 246\" pins a hunk to a line" },
-  { name: "edit", args: "<file>", note: "[{\"oldText\": \"...\", \"newText\": \"...\"}] on stdin" },
-  { name: "write", args: "<file>", note: "contents on stdin" },
+  { name: "edit", args: "<file>", note: "SEARCH/REPLACE blocks on stdin" },
+  { name: "write", args: "<file>", note: "new file or full rewrite, on stdin" },
 ];
 
 export const COMMAND_NAMES: readonly string[] = COMMANDS.map(command => command.name);
@@ -34,10 +34,10 @@ export const COMMAND_NAMES: readonly string[] = COMMANDS.map(command => command.
 const SHOWN: Record<string, string> = {
   grep: "[-e PATTERN|--regexp PATTERN] [--glob G|-g G] [--context N] [--limit N] [--files] [-i] [-F] [-w]",
   find: "[--limit N]",
-  read: "[--lines A-B[,C-D]] [--symbol NAME] [--limit N]",
+  read: "[-n] [--lines A-B[,C-D]] [--symbol NAME] [--limit N]",
 };
 
-/** `nekocli --help`: every command, aligned. */
+/** `nek --help`: every command, aligned. */
 export function usage(): string {
   const left = COMMANDS.map(command => `  ${command.name} ${command.args}`);
   const width = Math.max(...left.map(text => text.length)) + 1;
@@ -45,5 +45,6 @@ export function usage(): string {
     const tail = [SHOWN[command.name], command.note].filter(Boolean).join("  ");
     return tail ? `${left[index]!.padEnd(width)}${tail}` : left[index]!;
   });
-  return `nekocli <command> [...]\n\n${rows.join("\n")}\n\nUse -- before positional patterns or paths that start with "-".\nOutput is capped and search hits name the symbol containing them.`;
+  return `nek <command> [...]\n\n${rows.join("\n")}\n\nUse -- before positional patterns or paths that start with "-".\nOutput is capped and search hits name the symbol containing them.
+nek --guide prints instructions for a coding agent; nek --version prints the version.`;
 }

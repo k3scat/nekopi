@@ -71,7 +71,7 @@ test("persona projection preserves message metadata, tools and every other secti
 });
 
 test("PERSONA.md replaces only the opening while later extension guidance and tool schemas remain", async () => {
-  const fixture = await createSdkFixture({ useDefaultSystemPrompt: true, sixTools: true, tools: ["read", "write"],
+  const fixture = await createSdkFixture({ useDefaultSystemPrompt: true, withoutNek: true, tools: ["read", "write"],
     extensions: [pi => {
       pi.on("before_agent_start", event => {
         event.systemPromptOptions.promptGuidelines.push("Keep the host output format.");
@@ -173,7 +173,7 @@ test("full custom prompts take priority without reading even invalid persona fil
 });
 
 test("persona survives tool turns without freezing changes to declarations or tool guidance", async () => {
-  const fixture = await createSdkFixture({ useDefaultSystemPrompt: true, sixTools: true,
+  const fixture = await createSdkFixture({ useDefaultSystemPrompt: true, withoutNek: true,
     tools: ["read", "write", "change_tools"], extensions: [pi => {
       pi.registerTool({ name: "change_tools", label: "Change tools", description: "Change the active tool set.",
         parameters: Type.Object({}), async execute() {

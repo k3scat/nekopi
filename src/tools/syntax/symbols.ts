@@ -23,6 +23,8 @@ const VALUE_KINDS = new Set(["const", "var", "field", "property"]);
 /** Kinds whose body is a function scope. */
 const CALLABLE_KINDS = new Set(["function", "method", "def", "fn", "constructor",
   "abstract method", "annotation"]);
+/** A value of these types makes its variable or field a function, which an outline keeps. */
+const FUNCTION_VALUES = new Set(["arrow_function", "function_expression", "generator_function"]);
 
 function clip(text: string): string {
   const flat = text.replace(/\s+/gu, " ").trim();
@@ -113,10 +115,11 @@ export function outlineOf(root: Node, rules: LanguageRules,
       if (lines && !intersects(child.startPosition.row + 1, child.endPosition.row + 1)) continue;
       if (count >= MAX_SYMBOLS) { truncated = true; return; }
       const kind = kindOf(child, rules);
-      // A local inside a function body is never an outline symbol. includeMembers
-      // only governs members of a class, interface, struct or record.
+      // A local inside a function body is an outline symbol only if it is a function.
+      // includeMembers only governs members of a class, interface, struct or record.
       const hideValue = kind !== undefined && VALUE_KINDS.has(kind)
-        && (inCallable || (nested && !options.includeMembers));
+        && (inCallable || (nested && !options.includeMembers))
+        && !FUNCTION_VALUES.has(child.childForFieldName("value")?.type ?? "");
       if (kind && !hideValue) {
         const name = nameOf(child, rules);
         // A declaration with no recoverable name is an anonymous expression,

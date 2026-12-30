@@ -3,7 +3,7 @@ import manifest from "../package.json";
 import { loadConfig } from "./config.ts";
 import { launcher } from "./tools/launcher.ts";
 import { isParsed, parseSource } from "./tools/syntax/parser.ts";
-import { resolveRipgrep } from "./tools/search.ts";
+import { resolveRipgrep } from "./tools/search/ripgrep.ts";
 
 /** A check's outcome. `fail` means a command the model reaches for will not work. */
 export type Status = "ok" | "warn" | "fail";

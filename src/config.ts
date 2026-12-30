@@ -6,7 +6,7 @@ interface NekopiConfig {
 }
 
 const DEFAULT_CONFIG: Readonly<NekopiConfig> = {
-  // Fall back to native tools if the CLI is disabled or unavailable.
+  // Pi keeps its own tools when this is off or nek is missing.
   nekocli: { enabled: true },
 };
 

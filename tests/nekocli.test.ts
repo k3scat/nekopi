@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { fauxAssistantMessage, getCurrentSystemPrompt, getCurrentTools } from "@earendil-works/pi-ai";
 import { envelopeFiles, runNekocli } from "../src/nekocli.ts";
 import { NEKOCLI_GUIDANCE } from "../src/prompt.ts";
+import { COMMANDS, usage } from "../src/tools/commands.ts";
 import { createSdkFixture } from "./helpers/model-server.ts";
 
 async function workspace(files: Record<string, string>): Promise<string> {
@@ -45,7 +46,7 @@ test("one command reaches search, find and read", async () => {
     "tsconfig.json": JSON.stringify({ compilerOptions: { strict: true } }),
   });
   try {
-    expect((await run(root, ["--help"])).text).toContain("nekocli <command>");
+    expect((await run(root, ["--help"])).text).toContain("nek <command>");
     // Search hits carry the symbol that contains them, which is the half of the
     // trade that pays for capping output.
     const grep = await run(root, ["grep", "add", "src", "--context", "1"]);
@@ -63,7 +64,7 @@ test("one command reaches search, find and read", async () => {
       .toEqual(["src/m.ts", "src/u.ts"]);
     // A declaration by name, which is not a parameter on the `read` tool.
     expect((await run(root, ["read", "src/m.ts", "--symbol", "add"])).text).toContain("export function add");
-    expect((await run(root, ["read", "src/m.ts", "--lines", "1-2"])).text).toContain("1: export function add");
+    expect((await run(root, ["read", "src/m.ts", "--lines", "1-2"])).text).toContain("\nexport function add");
     await expect(run(root, ["read", "src/m.ts", "--lines", "1-2", "--symbol", "add"]))
       .rejects.toThrow("use one of them");
     // A guessed path was 18 of 61 failed reads in a measured batch, and ENOENT
@@ -137,7 +138,7 @@ test("grep can search literal punctuation through either fixed flag", async () =
       expect((await run(root, ["grep", "[", "src/search.txt", flag, "--files"])).text)
         .toContain("src/search.txt");
     }
-    const invalid = await run(root, ["grep", "[", "src/search.txt"]);
+    const invalid = await run(root, ["grep", "*x", "src/search.txt"]);
     expect(invalid.failed).toBe(true);
     expect(invalid.text).toContain("regex parse error");
     expect(invalid.text).toContain("Use -F or --fixed for literal text");
@@ -145,9 +146,77 @@ test("grep can search literal punctuation through either fixed flag", async () =
   } finally { await rm(root, { recursive: true, force: true }); }
 }, 30_000);
 
-test("grep names the allowed context range", async () => {
-  await expect(runNekocli(["grep", "needle", "--context", "22"]))
-    .rejects.toThrow("grep: --context accepts 0-20 lines");
+test("grep reads code with stray brackets as text, keeping the rest of the regex", async () => {
+  const root = await workspace({ "a.go": "func (c *Client) Host() {}\ntype Host struct {}\nmarker <!--[-->\nre (?:x)\n" });
+  try {
+    for (const [pattern, lines] of [["func (.*Host|type Host", [1, 2]], ["<!--[|struct {", [2, 3]], ["<!--[[]", [3]],
+      ["\\(c|(?:", [1, 4]]] as const) {
+      const found = await run(root, ["grep", pattern]);
+      expect(found.failed).toBeUndefined();
+      expect(found.text).toStartWith("Invalid regex, so brackets were taken literally: ");
+      expect([...found.text.matchAll(/^\s+(\d+): /gmu)].map(match => Number(match[1]))).toEqual([...lines]);
+    }
+    expect((await run(root, ["grep", "func (.*Host", "--files"])).text).toContain("a.go");
+    // A valid regex is never rewritten.
+    expect((await run(root, ["grep", "func (.)"])).text).not.toContain("Invalid regex");
+  } finally { await rm(root, { recursive: true, force: true }); }
+}, 30_000);
+
+test("grep explains a GNU-style alternation that found nothing", async () => {
+  const root = await workspace({ "a.txt": "one\ntwo\na|b\n" });
+  try {
+    for (const extra of [[], ["--files"]]) {
+      expect((await run(root, ["grep", "one\\|two", ...extra])).text).toContain("For alternatives, use a|b");
+    }
+    expect((await run(root, ["grep", "a\\|b"])).text).not.toContain("For alternatives");
+  } finally { await rm(root, { recursive: true, force: true }); }
+}, 30_000);
+
+test("find takes several directories and refuses an unquoted glob's file names", async () => {
+  const root = await workspace({ "src/a.ts": "", "lib/b.ts": "", "other/c.ts": "" });
+  try {
+    const both = await run(root, ["find", "*.ts", "src", "lib"]);
+    expect(both.failed).toBeUndefined();
+    expect(both.text.split("\n").sort()).toEqual(["lib/b.ts", "src/a.ts"]);
+    const partial = await run(root, ["find", "*.ts", "src", "absent"]);
+    expect(partial.failed).toBe(true);
+    expect(partial.text).toBe("src/a.ts\nfind: Incomplete: no such path: absent.");
+    // `nek find src/*.ts lib/*.ts` as the shell hands it over.
+    await expect(run(root, ["find", "src/a.ts", "lib/b.ts"])).rejects.toThrow("find takes a quoted glob");
+  } finally { await rm(root, { recursive: true, force: true }); }
+}, 30_000);
+
+test("a partial search names the command on its reason, not on the first path", async () => {
+  const root = await workspace({ "src/a.ts": "NEEDLE\n" });
+  try {
+    const partial = await run(root, ["grep", "NEEDLE", "src", "absent"]);
+    expect(partial.text).toStartWith("src/a.ts\n");
+    expect(partial.text).toContain("\ngrep: Incomplete: no such path: absent.");
+  } finally { await rm(root, { recursive: true, force: true }); }
+}, 30_000);
+
+test("a symbol read of a missing file says so and names files like it", async () => {
+  const root = await workspace({ "src/a.ts": "export const one = 1;\n" });
+  try {
+    await expect(run(root, ["read", "lib/a.ts", "--symbol", "one"]))
+      .rejects.toThrow(/^read: ENOENT: no such file: lib\/a\.ts\nFiles with that name: src\/a\.ts$/u);
+  } finally { await rm(root, { recursive: true, force: true }); }
+}, 30_000);
+
+test("every command answers --help and -h", async () => {
+  for (const command of COMMANDS) {
+    for (const flag of ["--help", "-h"]) expect((await runNekocli([command.name, flag])).text).toBe(usage());
+  }
+});
+
+test("grep limits its context and says so", async () => {
+  const root = await workspace({ "a.txt": `${"line\n".repeat(30)}needle\n` });
+  try {
+    const { text } = await run(root, ["grep", "needle", "--context", "22"]);
+    expect(text).toContain("11- line");
+    expect(text).not.toContain("10- line");
+    expect(text).toContain("--context stops at 20 lines");
+  } finally { await rm(root, { recursive: true, force: true }); }
 });
 
 test("grep accepts -g and --glob as ordered repeated rules", async () => {
@@ -198,7 +267,7 @@ test("grep bounds broad results and gives CLI recovery instructions", async () =
     expect(result.text).toContain("use --files.");
     expect(result.text).not.toContain("outputMode: files");
     expect((await run(root, ["grep", "match", "--files"])).text).toContain("src/many.ts");
-    expect((await run(root, ["grep", "[", "src/many.ts"])).failed).toBe(true);
+    expect((await run(root, ["grep", "*x", "src/many.ts"])).failed).toBe(true);
   } finally { await rm(root, { recursive: true, force: true }); }
 }, 30_000);
 
@@ -207,7 +276,7 @@ test("read continuations use executable CLI ranges and retain the first source l
     `export function step${index}() { return "${"x".repeat(300)}"; }`).join("\n") + "\n";
   const root = await workspace({ "big.ts": source, "it's.ts": source });
   try {
-    const first = await run(root, ["read", "big.ts"]);
+    const first = await run(root, ["read", "big.ts", "-n"]);
     expect(Buffer.byteLength(first.text)).toBeLessThanOrEqual(48 * 1024);
     expect(first.text).toStartWith('File "big.ts"\nSource lines 1-');
     expect(first.text).toContain("1: export function step0()");
@@ -219,14 +288,31 @@ test("read continuations use executable CLI ranges and retain the first source l
     expect(first.text).toContain(`Source lines 1-${last![1]}.`);
 
     const limited = await run(root, ["read", "it's.ts", "--limit", "5"]);
-    expect(limited.text).toContain("nek read 'it'\\''s.ts' --lines 6-205");
+    expect(limited.text).toContain("nek read 'it'\\''s.ts' --lines 6-");
     expect(limited.text).not.toContain("Use offset=");
 
-    const selected = await run(root, ["read", "big.ts", "--lines", "1-350"]);
+    const selected = await run(root, ["read", "big.ts", "-n", "--lines", "1-350"]);
     expect(Buffer.byteLength(selected.text)).toBeLessThanOrEqual(48 * 1024);
     expect(selected.text).toContain("1: export function step0()");
     expect(selected.text).toMatch(/Continue with nek read 'big\.ts' --lines \d+-350/u);
     expect(selected.text).not.toContain("ranges=[");
+  } finally { await rm(root, { recursive: true, force: true }); }
+}, 30_000);
+
+test("a plain read of long text or a minified file is a preview that says how to go on", async () => {
+  const root = await workspace({ "log.txt": "entry\n".repeat(5_000), "min.js": "var a=1;".repeat(20_000) });
+  try {
+    const log = (await run(root, ["read", "log.txt"])).text;
+    expect(log.match(/^entry$/gmu)).toHaveLength(200);
+    expect(log).toContain("more lines in file. Run nek read 'log.txt' --lines 201-400 to continue.]");
+    expect((await run(root, ["read", "log.txt", "--limit", "900"])).text.match(/^entry$/gmu)).toHaveLength(900);
+    for (const args of [[], ["--lines", "1-1"], ["--limit", "5"]]) {
+      const { text } = await run(root, ["read", "min.js", ...args]);
+      expect(text).toContain("\nvar a=1;var a=1;");
+      expect(text).toContain("[Line 1 has 160000 characters; only its start is shown.");
+      expect(text).not.toContain("do not exist");
+      expect(text.length).toBeLessThan(2_500);
+    }
   } finally { await rm(root, { recursive: true, force: true }); }
 }, 30_000);
 
@@ -246,7 +332,7 @@ test("patch applies several files at once and names the text it could not find",
     const stale = ["--- a/a.txt", "+++ b/a.txt", "@@ -1,3 +1,3 @@", " one", "-WRONG", "+x", " three", ""].join("\n");
     const conflict = await run(root, ["patch"], stale);
     expect(conflict.failed).toBe(true);
-    expect(conflict.text).toContain("while searching for");
+    expect(conflict.text).toContain("a.txt hunk 1: its text is not in the file");
     expect(conflict.text).toContain("WRONG");
     expect(await Bun.file(join(root, "a.txt")).text()).toBe("one\nTWO\nthree\n");
     await expect(run(root, ["patch"], "  ")).rejects.toThrow("unified diff");
@@ -258,12 +344,12 @@ test("patch applies several files at once and names the text it could not find",
 test("edit takes one shape, and write stays inside the workspace", async () => {
   const root = await workspace({ "a.ts": "export const a = 1;\n" });
   try {
-    const edited = await run(root, ["edit", "a.ts"], '[{"oldText": "a = 1", "newText": "a = 42"}]');
+    const edited = await run(root, ["edit", "a.ts"], "<<<<<<< SEARCH\nexport const a = 1;\n=======\nexport const a = 42;\n>>>>>>> REPLACE\n");
     expect(edited.text).toContain("1 block");
     expect(await Bun.file(join(root, "a.ts")).text()).toBe("export const a = 42;\n");
     // Shell quoting cannot carry a newline, so a flag form is not offered and
     // malformed stdin points at the command that can.
-    await expect(run(root, ["edit", "a.ts"], "oldText=a")).rejects.toThrow("patch for a unified diff");
+    await expect(run(root, ["edit", "a.ts"], "a = 42")).rejects.toThrow("patch for a unified diff");
     const written = await run(root, ["write", "new/b.ts"], "export const b = 2;\n");
     expect(written.text).toContain("new/b.ts");
     expect(await Bun.file(join(root, "new/b.ts")).text()).toBe("export const b = 2;\n");
@@ -288,20 +374,6 @@ test("the shell mode sends one tool and one prompt section instead of five schem
       // Pi tells the model to use bash for `ls, rg, find` when no such tool is
       // selected, so the section has to supersede it rather than sit beside it.
       expect(prompt).toContain("Prefer it to rg, cat and sed");
-      return fauxAssistantMessage("Ready.");
-    }]);
-    await fixture.session.prompt("Report readiness.");
-    expect(fixture.errors).toEqual([]);
-  } finally { await fixture.cleanup(); }
-});
-
-test("the six tool shape is reached by setting nekocli.enabled to false", async () => {
-  const fixture = await createSdkFixture({ useDefaultSystemPrompt: true, sixTools: true });
-  try {
-    fixture.setResponses([context => {
-      const tools = getCurrentTools(context.messages).map(tool => tool.name);
-      for (const covered of ["grep", "find", "read", "edit", "write", "bash"]) expect(tools).toContain(covered);
-      expect(getCurrentSystemPrompt(context.messages)).not.toContain("nekocli");
       return fauxAssistantMessage("Ready.");
     }]);
     await fixture.session.prompt("Report readiness.");
@@ -408,14 +480,14 @@ test("patch --check says whether it would apply and changes nothing", async () =
 
 test("an envelope writes nothing unless every hunk of every file would apply", async () => {
   const root = await workspace({ "one.ts": "export const a = 1;\n",
-    "two.ts": "export const b = 2;\nexport const c = 2;\n" });
+    "two.ts": "// note\nexport const b = 2;\n// note\nexport const c = 2;\n" });
   try {
     // `git apply` is atomic and this path was not: it wrote each file as it
     // went. A measured run had the first file changed while the second was
     // ambiguous, missed the partial application, retried, and duplicated a
     // branch in the file that had succeeded.
     const ambiguous = ["*** Begin Patch", "*** Update File: one.ts", "@@", "-export const a = 1;",
-      "+export const a = 42;", "*** Update File: two.ts", "@@", "- = 2;", "+ = 99;",
+      "+export const a = 42;", "*** Update File: two.ts", "@@", "-// note", "+// changed",
       "*** End Patch", ""].join("\n");
     const refused = await run(root, ["patch"], ambiguous);
     expect(refused.failed).toBe(true);
@@ -435,6 +507,6 @@ test("an envelope writes nothing unless every hunk of every file would apply", a
       "+export const c = 99;", "*** End Patch", ""].join("\n");
     expect((await run(root, ["patch"], good)).failed).toBeUndefined();
     expect(await Bun.file(join(root, "one.ts")).text()).toBe("export const a = 42;\n");
-    expect(await Bun.file(join(root, "two.ts")).text()).toBe("export const b = 2;\nexport const c = 99;\n");
+    expect(await Bun.file(join(root, "two.ts")).text()).toBe("// note\nexport const b = 2;\n// note\nexport const c = 99;\n");
   } finally { await rm(root, { recursive: true, force: true }); }
 }, 30_000);

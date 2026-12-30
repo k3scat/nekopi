@@ -33,7 +33,7 @@ test("documented settings and defaults agree with configuration loading", async 
   const directory = await mkdtemp(join(tmpdir(), "nekopi-docs-"));
   try {
     const { config } = await loadConfig({ cwd: directory, agentDir: directory, trustedProject: false });
-    const text = await readFile(join(root, "docs/configuration.md"), "utf8");
+    const text = await readFile(join(root, "docs/nekopi.md"), "utf8");
     const rows = new Map([...text.matchAll(/^\| `([\w.]+)` \| ([^|]+)\|/gmu)]
       .map(match => [match[1]!, match[2]!.trim()]));
     const expected: string[] = [];
@@ -49,7 +49,7 @@ test("documented settings and defaults agree with configuration loading", async 
 });
 
 test("the reference names every command and keeps its long flags discoverable", async () => {
-  const text = await readFile(join(root, "docs/tools.md"), "utf8");
+  const text = await readFile(join(root, "docs/nek.md"), "utf8");
   for (const command of COMMANDS) {
     expect(text, command.name).toContain(`nek ${command.name}`);
     for (const flag of command.flags ?? []) {

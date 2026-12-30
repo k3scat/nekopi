@@ -1,3 +1,4 @@
+import { existsSync } from "node:fs";
 import { createRequire } from "node:module";
 import { dirname, join } from "node:path";
 import type { Language, Parser, Tree } from "web-tree-sitter";
@@ -5,6 +6,9 @@ import { languageFor, type LanguageRules } from "./languages.ts";
 
 /** Parsing is bounded: a very large file is cheaper to search than to parse. */
 export const MAX_PARSE_BYTES = 2 * 1024 * 1024;
+
+/** The standalone build carries its grammars and the parser beside the code. */
+const BUNDLED = join(import.meta.dirname, "wasm");
 
 type Runtime = { Parser: typeof Parser; Language: typeof Language };
 
@@ -21,7 +25,7 @@ function loadRuntime(): Promise<Runtime | undefined> {
   runtime ??= (async () => {
     try {
       const module = await import("web-tree-sitter");
-      await module.Parser.init();
+      await module.Parser.init(existsSync(BUNDLED) ? { locateFile: (name: string) => join(BUNDLED, name) } : undefined);
       return { Parser: module.Parser, Language: module.Language };
     } catch {
       return undefined;
@@ -31,6 +35,7 @@ function loadRuntime(): Promise<Runtime | undefined> {
 }
 
 function grammarDirectory(): string | undefined {
+  if (existsSync(BUNDLED)) return BUNDLED;
   try {
     const require = createRequire(import.meta.url);
     return join(dirname(require.resolve("@vscode/tree-sitter-wasm/package.json")), "wasm");
